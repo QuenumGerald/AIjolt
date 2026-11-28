@@ -4,7 +4,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { assessEditorialStory, isSameNewsEvent, isHotUsAlert, materialEventUpdate } from './mevric-editorial.js';
 
-const feeds = [
+const sportsMode = process.env.MEVRIC_TOPIC === "sports";
+const newsFeeds = [
   { url: 'https://feeds.npr.org/1001/rss.xml', publisher: 'NPR' },
   { url: 'https://feeds.npr.org/1014/rss.xml', publisher: 'NPR' },
   { url: 'https://feeds.npr.org/1003/rss.xml', publisher: 'NPR' },
@@ -16,6 +17,7 @@ const feeds = [
   { url: 'https://moxie.foxnews.com/google-publisher/us.xml', publisher: 'Fox News' },
   { url: 'https://www.cbsnews.com/latest/rss/main', publisher: 'CBS News' },
 ] as const;
+const feeds = sportsMode ? ["football","formula1","tennis","basketball","american-football","boxing","mixed-martial-arts","rugby-union","cricket"].map(sport => ({url:`https://feeds.bbci.co.uk/sport/${sport}/rss.xml`,publisher:"BBC"})) : newsFeeds;
 
 // All URLs kept in a strict publisher allowlist (never trust arbitrary RSS links).
 function trustedArticleUrl(raw: string, publisher: string): string | undefined {
@@ -28,7 +30,7 @@ function trustedArticleUrl(raw: string, publisher: string): string | undefined {
       : publisher === 'ABC News' ? (host === 'abcnews.go.com' || host === 'abcnews.com' || host === 'www.abcnews.com')
       : publisher === 'Fox News' ? (host === 'foxnews.com' || host === 'www.foxnews.com')
       : publisher === 'CBS News' ? (host === 'cbsnews.com' || host === 'www.cbsnews.com') : false;
-    if (!allowed) return;
+    if (!allowed || (sportsMode && (publisher !== "BBC" || !url.pathname.startsWith("/sport/")))) return;
     // Normalize tracker parameters so the same story never becomes a second row.
     for (const key of [...url.searchParams.keys()]) {
       if (/^(utm_|at_medium$|at_campaign$|fbclid$|gclid$)/i.test(key)) url.searchParams.delete(key);
@@ -134,7 +136,7 @@ export function postHeading(story: Story, now = Date.now()): string {
   return isHotUsAlert(story, now) ? 'ALERT 🚨' : '';
 }
 export function formatPost(story: Story, _ignored = story.title, alert = false): string | null {
-  const post = `${alert ? 'ALERT 🚨\n' : ''}${story.title}\n${story.url}\n#News`;
+  const post = `${alert ? 'ALERT 🚨\n' : ''}${story.title}\n${story.url}\n${sportsMode ? "#Sports" : "#News"}`;
   return Array.from(post).length <= 280 ? post : null;
 }
 // Give different stories different length targets, within the strict X budget.
@@ -271,7 +273,7 @@ export function alertCount24h(db: Database.Database, now = Date.now()): number {
 }
 
 export function postKind(db: Database.Database, story: Story, now = Date.now()): 'alert' | 'news' {
-  return isHotUsAlert(story, now) && alertCount24h(db, now) < MEVRIC_24H_ALERT_LIMIT ? 'alert' : 'news';
+  return !sportsMode && isHotUsAlert(story, now) && alertCount24h(db, now) < MEVRIC_24H_ALERT_LIMIT ? 'alert' : 'news';
 }
 
 export function publishingGate(db: Database.Database, now = Date.now(), urgent = false): { allowed: boolean; reason: string; count: number } {
@@ -315,7 +317,7 @@ export function selectEditorialStory(db: Database.Database, now = Date.now()): S
     .all(since) as StoredStory[];
   const sent = db.prepare("SELECT url,title,publisher,published_at AS publishedAt FROM stories WHERE status IN ('queued','attempted') AND attempted_at >= ? ORDER BY attempted_at DESC LIMIT 5000")
     .all(sentSince) as Story[];
-  const ranked = rows.map(story => ({ story, assessment: assessEditorialStory(story) }))
+  const ranked = rows.filter(story => !sportsMode || !!trustedArticleUrl(story.url,story.publisher)).map(story => ({ story, assessment: sportsMode ? {eligible: !/\b(?:quiz|podcast|watch live|betting odds|predictions)\b/i.test(story.title),priority: /\b(?:wins?|won|beats?|defeats?|signs?|confirmed|record|champion|injury|final)\b/i.test(story.title) ? 120 : 80,reason:"sports"} : assessEditorialStory(story) }))
     .filter(item => item.assessment.eligible && Date.parse(item.story.publishedAt) <= now)
     .filter(item => {
       const same = sent.filter(covered => isSameNewsEvent(item.story, covered));
@@ -326,7 +328,7 @@ export function selectEditorialStory(db: Database.Database, now = Date.now()): S
     .sort((a,b) => {
       // Recent headlines beat stale high-priority items unless the event is
       // a currently active, verified-source US emergency.
-      const score = (item: typeof a) => isHotUsAlert(item.story,now) ? 500
+      const score = (item: typeof a) => !sportsMode && isHotUsAlert(item.story,now) ? 500
         : item.assessment.priority - (now - Date.parse(item.story.publishedAt)) / 3600_000 * 9;
       return score(b) - score(a) || Date.parse(b.story.publishedAt) - Date.parse(a.story.publishedAt);
     });
@@ -442,6 +444,6 @@ async function main() {
     } catch (error) { console.error('Mevric cycle failed:', error); } finally { running = false; }
   };
   await safeCycle();
-  setInterval(() => void safeCycle(), 10_000);
+  setInterval(() => void safeCycle(), sportsMode ? 120_000 : 10_000);
 }
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) main().catch(error => { console.error(error); process.exitCode = 1; });
