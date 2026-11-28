@@ -17,7 +17,7 @@ const newsFeeds = [
   { url: 'https://moxie.foxnews.com/google-publisher/us.xml', publisher: 'Fox News' },
   { url: 'https://www.cbsnews.com/latest/rss/main', publisher: 'CBS News' },
 ] as const;
-const feeds = sportsMode ? ["football","formula1","tennis","basketball","american-football","boxing","mixed-martial-arts","rugby-union","cricket"].map(sport => ({url:`https://feeds.bbci.co.uk/sport/${sport}/rss.xml`,publisher:"BBC"})) : newsFeeds;
+const feeds = sportsMode ? [...["football","formula1","tennis","basketball","american-football","boxing","mixed-martial-arts","rugby-union","cricket"].map(sport => ({url:`https://feeds.bbci.co.uk/sport/${sport}/rss.xml`,publisher:"BBC"})), ...["sport","football","sport/nba","sport/nfl","sport/tennis"].map(path=>({url:`https://www.theguardian.com/${path}/rss`,publisher:"Guardian Sport"})), ...["12040","12028"].map(id=>({url:`https://www.skysports.com/rss/${id}`,publisher:"Sky Sports"})), {url:"https://www.motorsport.com/rss/f1/news/",publisher:"Motorsport"}] : newsFeeds;
 
 // All URLs kept in a strict publisher allowlist (never trust arbitrary RSS links).
 function trustedArticleUrl(raw: string, publisher: string): string | undefined {
@@ -25,12 +25,13 @@ function trustedArticleUrl(raw: string, publisher: string): string | undefined {
     const url = new URL(raw);
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return;
     const host = url.hostname.toLowerCase();
+    const sportsAllowed = sportsMode && ((publisher === "Guardian Sport" && host === "www.theguardian.com" && /^\/(sport|football)\//.test(url.pathname)) || (publisher === "Sky Sports" && host === "www.skysports.com" && /\/news\//.test(url.pathname)) || (publisher === "Motorsport" && host === "www.motorsport.com" && url.pathname.startsWith("/f1/news/")) || (publisher === "BBC" && ["www.bbc.co.uk","www.bbc.com"].includes(host) && url.pathname.startsWith("/sport/")));
     const allowed = publisher === 'NPR' ? (host === 'npr.org' || host.endsWith('.npr.org'))
       : publisher === 'BBC' ? (host === 'bbc.co.uk' || host.endsWith('.bbc.co.uk') || host === 'bbc.com' || host.endsWith('.bbc.com'))
       : publisher === 'ABC News' ? (host === 'abcnews.go.com' || host === 'abcnews.com' || host === 'www.abcnews.com')
       : publisher === 'Fox News' ? (host === 'foxnews.com' || host === 'www.foxnews.com')
       : publisher === 'CBS News' ? (host === 'cbsnews.com' || host === 'www.cbsnews.com') : false;
-    if (!allowed || (sportsMode && (publisher !== "BBC" || !url.pathname.startsWith("/sport/")))) return;
+    if (sportsMode ? !sportsAllowed : !allowed) return;
     // Normalize tracker parameters so the same story never becomes a second row.
     for (const key of [...url.searchParams.keys()]) {
       if (/^(utm_|at_medium$|at_campaign$|fbclid$|gclid$)/i.test(key)) url.searchParams.delete(key);
@@ -125,7 +126,7 @@ export function parseFeed(xml: string, now = Date.now(), publisher = 'NPR'): Sto
     const title = tag(item, 'title').replace(/\s+/g, ' ');
     const url = trustedArticleUrl(tag(item, 'link'), publisher);
     const published = Date.parse(tag(item, 'pubDate'));
-    if (!title || !url || !Number.isFinite(published) || published > now || now - published > 3 * 3600_000) return [];
+    if (!title || !url || !Number.isFinite(published) || published > now || now - published > (sportsMode ? 12 : 3) * 3600_000) return [];
     return [{ title, url, publishedAt: new Date(published).toISOString(), publisher, media: publisher === 'NPR' ? feedMedia(item) : undefined }];
   });
 }
@@ -261,8 +262,8 @@ export function mediaPostPayload(text: string, channelId: string, _dueAt: string
 // Target ~45 ordinary posts a day (one every 30 minutes, at most 48)
 // plus up to five time-sensitive US alerts. Hard stop: 50 total in ANY
 // rolling 24h, comfortably below Buffer's confirmed 100-post X limit.
-export const MEVRIC_24H_POST_LIMIT = 50;
-export const MEVRIC_POST_SPACING_MINUTES = 30;
+export const MEVRIC_24H_POST_LIMIT = sportsMode ? 90 : 50;
+export const MEVRIC_POST_SPACING_MINUTES = sportsMode ? 15 : 30;
 export const MEVRIC_URGENT_SPACING_MINUTES = 2;
 export const MEVRIC_24H_ALERT_LIMIT = 5;
 
@@ -311,9 +312,9 @@ type StoredStory = Story & { mediaUrl: string | null; mediaKind: string | null }
 export function selectEditorialStory(db: Database.Database, now = Date.now()): StoredStory | undefined {
   // The regular feed may pick factual stories up to eight hours old when
   // necessary for 40-50/day. A hot US ALERT still requires <=90 minutes.
-  const since = new Date(now - 8 * 3600_000).toISOString();
+  const since = new Date(now - (sportsMode ? 12 : 8) * 3600_000).toISOString();
   const sentSince = new Date(now - 24 * 3600_000).toISOString();
-  const rows = db.prepare("SELECT url,title,publisher,published_at AS publishedAt,media_url AS mediaUrl,media_kind AS mediaKind FROM stories WHERE status='new' AND publisher IN ('NPR','BBC','ABC News','Fox News','CBS News') AND published_at >= ? ORDER BY published_at DESC LIMIT 1000")
+  const rows = db.prepare("SELECT url,title,publisher,published_at AS publishedAt,media_url AS mediaUrl,media_kind AS mediaKind FROM stories WHERE status='new' AND publisher IN ('NPR','BBC','ABC News','Fox News','CBS News','Guardian Sport','Sky Sports','Motorsport') AND published_at >= ? ORDER BY published_at DESC LIMIT 1000")
     .all(since) as StoredStory[];
   const sent = db.prepare("SELECT url,title,publisher,published_at AS publishedAt FROM stories WHERE status IN ('queued','attempted') AND attempted_at >= ? ORDER BY attempted_at DESC LIMIT 5000")
     .all(sentSince) as Story[];
