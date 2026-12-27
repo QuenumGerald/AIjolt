@@ -67,9 +67,9 @@ export function renderVerified(topic,r,hook='ranking',teaser){
  if(r.ranked[0].value===r.ranked.at(-1).value)throw Error('All displayed values tie');
  if(!Object.hasOwn(hooks,hook))throw Error('Unapproved LLM hook');
  if(teaser!==undefined&&!validTeaser(teaser))throw Error('Unapproved LLM teaser');
- const label=wb?'World Bank: WDI ('+r.coverage.observed+'/'+r.coverage.eligible+' economies, ranked; CC BY 4.0). '+spec.unit:eu?'Eurostat, EU27 '+r.coverage.observed+'/27, ranked. '+spec.unit:us?'US Census, 50 states, ranked. '+spec.unit:'NASA Exoplanet Archive (Caltech, under NASA Exoplanet Exploration Program), ranked. '+spec.unit;
+ const label=wb?'World Bank: WDI · CC BY 4.0':eu?'Eurostat':us?'US Census':'NASA Exoplanet Archive (Caltech/NASA)';
  return splitRanking({title:hooks[hook].replace(/\b20\b/,String(r.ranked.length)),year:r.year,ranked:r.ranked,source:r.source,sourceLabel:label,
-    licenseUrl:wb?'https://creativecommons.org/licenses/by/4.0/':undefined,iso2ByIso3:r.iso2ByIso3,format:spec.format,valid:spec.valid,direction:spec.direction,icon:nasa?'🪐':undefined,teaser});
+    note:spec.unit,creditRequired:!us,linkRequired:true,licenseUrl:wb?'https://creativecommons.org/licenses/by/4.0/':undefined,iso2ByIso3:r.iso2ByIso3,format:spec.format,valid:spec.valid,direction:spec.direction,icon:nasa?'🪐':undefined,teaser});
 }
 export function diversityOrder(candidates){
  const family=id=>id.startsWith('EU.price.')?'prices':id.startsWith('EU.travel.')?'travel':id.startsWith('EU.wage.')||id.startsWith('EU.work.')?'work':id.startsWith('EU.digital.')?'digital':id.startsWith('US.states.')?'US':id.startsWith('NASA.')?'space':'world';

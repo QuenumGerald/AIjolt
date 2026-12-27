@@ -10,7 +10,7 @@ const mockEuro=()=>({class:'dataset',id:['time','geo','indic_ppp','freq','ppp_ca
 test('Eurostat prices preserve exact scope and filter aggregates, unavailable rows, and unsupported topics',()=>{
  const r=rankEuro(mockEuro(),{indicator:'EU.price.food',year:2025});assert.equal(r.ranked[0].code,'SE');assert.equal(r.coverage.observed,27);assert.equal(r.ranked.length,20);
  assert.ok(r.source.includes('PLI_EU27_2020'));assert.ok(r.source.includes('ppp_cat18=A0101'));
- assert.ok(renderVerified(euroSpec(r.indicator),r)[1].includes('EU27=100'));
+ assert.ok(renderVerified(euroSpec(r.indicator),r).at(-1).includes('EU27=100'));
  const bad=mockEuro();delete bad.value[0];delete bad.value[1];delete bad.value[2];
  assert.throws(()=>rankEuro(bad,{indicator:'EU.price.food',year:2025}),/coverage/);
  assert.throws(()=>renderVerified(euroSpec(r.indicator),{...r,source:'https://example.com/data'}),/Unapproved/);
@@ -19,7 +19,7 @@ const FIPS='01 02 04 05 06 08 09 10 12 13 15 16 17 18 19 20 21 22 23 24 25 26 27
 const census=()=>['SUMLEV,STATE,NAME,POPESTIMATE2025,POPESTIMATE2026,DOMESTICMIG2026',...FIPS.map((f,i)=>['040',f,'State '+f,100000,100000+i*100,i-20].join(',')),'040,11,DC,100000,999999,10000'].join('\n');
 test('Census computes annual growth, never ranks aggregates/DC or incomplete state data',()=>{
  const r=rankCensus(census(),{indicator:'US.states.growth',year:2026});assert.equal(r.ranked[0].code,'56');assert.equal(r.coverage.observed,50);
- assert.ok(renderVerified(censusSpec(r.indicator),r)[1].includes('July 2025'));
+ assert.ok(renderVerified(censusSpec(r.indicator),r).at(-1).includes('July 2025'));
  assert.throws(()=>rankCensus(census().replace(/040,01,.*\n/,''),{indicator:'US.states.growth',year:2026}),/50/);
 });
 const nasa=()=>Array.from({length:5000},(_,i)=>({pl_name:'Planet '+i,hostname:'Host '+i,sy_dist:i+1,pl_orbper:i+1,sy_pnum:1,disc_year:2025}));
