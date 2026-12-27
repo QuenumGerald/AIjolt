@@ -3,9 +3,10 @@ const BASE = 'https://app.publer.com/api/v1';
 const ID = /^[a-f0-9]{24}$/i;
 export const PUBLER_PREFIX = 'publer:';
 export const NOX_HANDLE = '@Nox_alkimo';
+export const NOX_SOCIAL_ID = '2084005084157911040';
 export type Post = { id: string; account_id: string; state: string; text: string; scheduled_at?: string; published_at?: string; post_link?: string };
 type List = {posts: Post[]; total: number | null; total_pages?: number};
-type Account = { id: string; username: string; provider: string; locked?: boolean };
+type Account = { id: string; username: string; provider: string; social_id?: string | number; locked?: boolean };
 export type PublerSettings = { keyFile: string; workspace: string; account: string };
 export function validatePostText(text: string, url: string): void {
   if (!text.trim() || !/^https:\/\/[^\s]+$/.test(url) || text.match(/https?:\/\/[^\s]+/g)?.join('') !== url) throw new Error('Nox requires the exact HTTPS application URL once');
@@ -13,7 +14,7 @@ export function validatePostText(text: string, url: string): void {
 }
 export function normalizePublerState(p: Post): 'published' | 'queued' | 'failed' | 'unknown' {
   if (p.state === 'published' || p.state === 'published_posted') {
-    return /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/Nox_alkimo\/status\/\d+(?:[?#].*)?$/i.test(p.post_link ?? '') ? 'published' : 'unknown';
+    return /^https:\/\/(?:www\.)?(?:x|twitter)\.com\/(?:Nox_alkimo|2084005084157911040)\/status\/\d+(?:[?#].*)?$/i.test(p.post_link ?? '') ? 'published' : 'unknown';
   }
   if (p.state === 'failed') return 'failed';
   if (p.state.startsWith('scheduled') || p.state === 'queued') return 'queued';
@@ -59,7 +60,7 @@ export class PublerClient {
   }
   async health() {
     const accounts = await this.request<Account[]>('/accounts');
-    if (!accounts.some(a => a.id === this.settings.account && a.provider === 'twitter' && a.username.toLowerCase() === NOX_HANDLE.toLowerCase() && !a.locked)) throw new Error('Nox Publer account is unavailable or mismatched');
+    if (!accounts.some(a => a.id === this.settings.account && a.provider === 'twitter' && a.username.toLowerCase() === NOX_HANDLE.toLowerCase() && String(a.social_id) === NOX_SOCIAL_ID && !a.locked)) throw new Error('Nox Publer account is unavailable or mismatched');
   }
   async list(state: string, query?: string, from?: string, to?: string): Promise<Post[]> {
     const output = new Map<string, Post>();

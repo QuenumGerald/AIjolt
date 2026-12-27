@@ -25,6 +25,7 @@ describe('Publer Nox safety',()=>{
     expect(normalizePublerState({...post,state:'published'})).toBe('unknown');
     expect(normalizePublerState({...post,state:'published',post_link:'https://x.com/other/status/123'})).toBe('unknown');
     expect(normalizePublerState({...post,state:'published',post_link:'https://x.com/Nox_alkimo/status/123'})).toBe('published');
+    expect(normalizePublerState({...post,state:'published',post_link:'https://x.com/2084005084157911040/status/123'})).toBe('published');
     expect(normalizePublerState({...post,scheduled_at:'2020-01-01'})).toBe('queued');
   });
   it('count rolling budget and future queue with cap 72',()=>{
