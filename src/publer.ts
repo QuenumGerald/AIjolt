@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 const BASE = 'https://app.publer.com/api/v1';
 const ID = /^[a-f0-9]{24}$/i;
+const POST_ID = /^(?:[a-f0-9]{24}|[0-9]{1,24})$/i;
 export const PUBLER_PREFIX = 'publer:';
 export const NOX_HANDLE = '@Nox_alkimo';
 export const NOX_SOCIAL_ID = '2084005084157911040';
@@ -70,14 +71,18 @@ export class PublerClient {
       if (from) params.set('from', from);
       if (to) params.set('to', to);
       const data = await this.request<List>('/posts', 'GET', undefined, params);
-      if (Array.isArray(data.posts) && data.total === null && !data.posts.length && page === 0) return [];
-      if (!Array.isArray(data.posts) || data.total === null || !Number.isInteger(data.total) || data.total < 0) throw new Error('Invalid Publer list pagination');
+      if (!Array.isArray(data.posts)) throw new Error('Invalid Publer list pagination');
+      // Dated endpoint is unpaginated (real API returns all matching rows and total:null).
+      // Bound the trusted range and response size; reject unknown pagination shapes.
+      const dateRange = from && to && Date.parse(to) >= Date.parse(from) && Date.parse(to)-Date.parse(from) <= 2*86_400_000;
+      const unpaginated = data.total === null && page === 0 && ((!data.posts.length) || (dateRange && data.posts.length <= 500));
+      if (!unpaginated && (data.total === null || !Number.isInteger(data.total) || data.total < 0)) throw new Error('Invalid Publer list pagination');
       const previousSize = output.size;
       for (const p of data.posts) {
-        if (p.account_id !== this.settings.account || !ID.test(p.id)) throw new Error('Publer list account mismatch');
-        output.set(p.id, p);
+        if (p.account_id !== this.settings.account || !POST_ID.test(String(p.id))) throw new Error('Publer list account mismatch');
+        output.set(String(p.id), {...p,id:String(p.id)});
       }
-      if (output.size >= data.total) return [...output.values()];
+      if (unpaginated || (data.total !== null && output.size >= data.total)) return [...output.values()];
       if (!data.posts.length || (page > 0 && output.size <= previousSize)) throw new Error('Publer pagination incomplete');
     }
     throw new Error('Publer pagination limit; cannot establish uniqueness/quota');
@@ -89,10 +94,10 @@ export class PublerClient {
     return [...new Map([...queued, ...published].map(p => [p.id, p])).values()];
   }
   async get(id: string): Promise<Post> {
-    if (!ID.test(id)) throw new Error('Invalid Publer ID');
+    if (!POST_ID.test(id)) throw new Error('Invalid Publer ID');
     const p = await this.request<Post>('/posts/' + id);
-    if (p.id !== id || p.account_id !== this.settings.account) throw new Error('Publer record mismatch');
-    return p;
+    if (String(p.id) !== id || p.account_id !== this.settings.account) throw new Error('Publer record mismatch');
+    return {...p,id:String(p.id)};
   }
   async findExact(text: string, url: string, dueAt?: string): Promise<Post | null> {
     validatePostText(text, url);

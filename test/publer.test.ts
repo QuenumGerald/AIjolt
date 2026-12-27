@@ -60,6 +60,10 @@ describe('Publer Nox safety',()=>{
     const {api,cleanup}=client(vi.fn(async()=>json({},422)) as typeof fetch);
     try{await expect(api.get(id)).rejects.toThrow('422')}finally{cleanup()}
   });
+  it('allows unpaginated, bounded date range with imported numeric IDs',async()=>{
+    const {api,cleanup}=client(vi.fn(async()=>json({posts:[{...post,id:249973768,state:'published'}],total:null})) as typeof fetch);
+    try{expect(await api.list('published',undefined,'2026-12-22T00:00:00Z','2026-12-24T00:00:00Z')).toHaveLength(1); await expect(api.list('published')).rejects.toThrow('pagination');}finally{cleanup()}
+  });
   it('pagination refuses to silently omit posts',async()=>{
     let n=0; const {api,cleanup}=client(vi.fn(async()=>json({posts:n++?[]:[post],total:2})) as typeof fetch);
     try{await expect(api.list('scheduled')).rejects.toThrow('pagination incomplete')}finally{cleanup()}
