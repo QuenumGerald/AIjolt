@@ -43,3 +43,13 @@ send mixed-channel batches. Use one account per request.
 - Keep the old queue/history, inspect pending Buffer posts before changing a
   scheduler, pause conflicting publishing at cutover and preserve rollback.
 - Publer's webhooks are not yet enabled in the current UI; use bounded polling.
+
+## All-account deployment health
+
+Run `node integrations/publer/health.mjs /path/to/private-config.json` with
+a config containing `workspace`, `keyFile`, and `accounts` (array of
+`{channel,id,username}`). It reports verified account mapping and provider
+draft/failed/scheduled/published counts, latest post links, available
+24-hour publication count, and Klieg competitor sync flags. It is read-only;
+an API null total is not treated as zero. Stats are observations, not the
+sole quota mechanism: submissions must retain their own rolling cap.
