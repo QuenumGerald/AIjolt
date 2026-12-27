@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Klieg compact editorial 60fps renderer. Source credit belongs in caption."""
+import json, math, sys, subprocess, re
+from pathlib import Path
+from PIL import Image,ImageDraw,ImageFont
+from functools import lru_cache
+D=Path(sys.argv[1]); OUT=Path(sys.argv[2]); data=json.loads(D.read_text())
+if data.get('schema')!=1 or data.get('quality')!='official_source':raise ValueError('Documented dataset required')
+entities={e['id']:e for e in data['entities']};series=data['series'];years=[p['year'] for p in series];values={p['year']:p['values'] for p in series}
+if len(entities)<10 or len(years)<2 or years!=list(range(years[0],years[-1]+1)) or any(set(p['values'])!=set(entities) or any(type(v) not in (int,float) or not math.isfinite(v) or v<0 for v in p['values'].values()) for p in series):raise ValueError('Incomplete series')
+if len(set(years))!=len(years):raise ValueError('Duplicate years')
+rank={y:sorted(entities,key=lambda c:(-values[y][c],c)) for y in years}
+if any(values[y][rank[y][0]]<=0 for y in years):raise ValueError('Degenerate ranking')
+PAPER='#faf8f3'; INK='#242b33'; MUTED='#626970'; LINE='#dad6cf'; RED='#ad3e38';ORANGE='#cb7729';OTHER='#557991'
+W,H=720,840;fps=60;duration=36;frames=fps*duration
+F='/usr/share/fonts/truetype/freefont/FreeSans.ttf';B='/usr/share/fonts/truetype/freefont/FreeSansBold.ttf';SB='/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf';E='/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
+@lru_cache(maxsize=100)
+def font(s,b=False,serif=False):return ImageFont.truetype(SB if serif else B if b else F,s)
+flags={}
+for c in set(c for y in years for c in rank[y][:12]):
+ iso=entities[c].get('iso2','');
+ if not re.fullmatch('[A-Z]{2}',iso):continue
+ emoji=''.join(chr(0x1f1e6+ord(k)-65) for k in iso)
+ im=Image.new('RGBA',(170,150));ImageDraw.Draw(im).text((0,0),emoji,font=ImageFont.truetype(E,109),embedded_color=True);bb=im.getbbox()
+ if bb:flags[c]=im.crop(bb).resize((33,25),Image.Resampling.LANCZOS)
+start,end=years[0],years[-1];lead0,lead1=rank[start][0],rank[end][0];secondary=rank[end][1];highlight={lead0:RED,lead1:ORANGE} if lead0!=lead1 else {lead1:ORANGE,secondary:RED}
+def fmt(v):
+ form=data['format'];prefix='$' if form in ('usd','intl') else ''
+ if form=='percent':return f'{v:.1f}%'
+ if form=='years':return f'{v:.1f}y'
+ if v>=1e12:return f'{prefix}{v/1e12:.2f}tn'
+ if v>=1e9:return f'{prefix}{v/1e9:.2f}bn'
+ if v>=1e6:return f'{prefix}{v/1e6:.1f}m'
+ if v>=1000:return f'{prefix}{v:,.0f}'
+ return f'{prefix}{v:.1f}' if form=='decimal' else f'{prefix}{v:.0f}'
+def fit(draw,text,size,width,serif=False,bold=True,minimum=12):
+ while size>minimum and draw.textlength(text,font=font(size,bold,serif))>width:size-=1
+ return font(size,bold,serif)
+base=Image.new('RGB',(W,H),PAPER);d=ImageDraw.Draw(base)
+title=data['title'];d.text((30,23),title,font=fit(d,title,33,660,True),fill=INK)
+sub=f"{data['metric']}, {start}–{end}";d.text((31,72),sub,font=fit(d,sub,18,660,bold=False),fill=MUTED)
+d.line((30,160,690,160),fill=LINE,width=1);rowh=52;starty=166;bx=185;barw=397;d.line((bx,166,bx,688),fill=LINE,width=1);d.line((30,699,690,699),fill=INK,width=1)
+d.text((30,814),str(start),font=font(13),fill=MUTED);d.text((690,814),str(end),font=font(13),fill=MUTED,anchor='ra')
+def smooth(x):return x*x*(3-2*x)
+def lerp(a,b,t):return a+(b-a)*t
+
+def frame(i):
+ t=i/fps;prog=max(0,min(1,(t-.75)/(duration-2.5)));exact=start+(end-start)*prog;y=int(exact);n=min(end,y+1);u=exact-y;pos=smooth(u);show=y if u<.5 else n
+ r0={c:j for j,c in enumerate(rank[y])};r1={c:j for j,c in enumerate(rank[n])};top=set(rank[y][:11])|set(rank[n][:11]);im=base.copy();d=ImageDraw.Draw(im)
+ d.text((30,101),str(show),font=font(64,True),fill=INK,anchor='lt');d.text((690,127),'TOP 10',font=font(13,True),fill=MUTED,anchor='ra')
+ vals={c:lerp(values[y][c],values[n][c],u) for c in top};maxv=max(vals.values());rows=[]
+ for c in top:
+  a=min(r0.get(c,11),11);b=min(r1.get(c,11),11);r=lerp(a,b,pos);v=vals[c]
+  if r>=10.001:continue
+  rows.append((r,c,v))
+ for r,c,v in sorted(rows,reverse=True):
+  yy=starty+round(r*rowh)
+  if yy+34>693:continue
+  x=bx+max(2,round(barw*v/maxv));fill=highlight.get(c,OTHER);d.rectangle((bx,yy+4,x,yy+35),fill=fill)
+  if c in flags:im.paste(flags[c],(30,yy+6),flags[c]);d=ImageDraw.Draw(im)
+  label=entities[c]['name'];lx=72 if c in flags else 30;d.text((lx,yy+7),label,font=fit(d,label,21,bx-lx-8),fill=INK)
+  vtext=fmt(v);d.text((x+10,yy+7),vtext,font=fit(d,vtext,20,690-x-10),fill=INK)
+ leader=max(vals,key=vals.get);runner=sorted(vals,key=vals.get,reverse=True)[1];leadername=entities[leader]['name'];runnername=entities[runner]['name'];accent=highlight.get(leader,OTHER)
+ if prog<.87:
+  line='Who will finish on top?';detail=f'{leadername} leads in {show}.'
+ else:
+  line=f'{leadername} takes the lead.' if lead0!=lead1 else f'{leadername} remains on top.';detail=f'{fmt(vals[leader])} vs {fmt(vals[runner])} for {runnername}.'
+ d.rectangle((30,719,34,779),fill=accent);d.text((46,716),line,font=fit(d,line,23,640,True),fill=INK);d.text((46,754),detail,font=fit(d,detail,18,640,bold=False),fill=MUTED)
+ d.rectangle((30,800,690,803),fill=LINE);d.rectangle((30,800,30+max(2,round(660*prog)),803),fill=INK)
+ return im
+cmd=['ffmpeg','-hide_banner','-loglevel','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s',f'{W}x{H}','-r',str(fps),'-i','-','-c:v','libx264','-preset','veryfast','-crf','23','-pix_fmt','yuv420p','-movflags','+faststart','-threads','4',str(OUT)]
+p=subprocess.Popen(cmd,stdin=subprocess.PIPE)
+try:
+ for i in range(frames):p.stdin.write(frame(i).tobytes())
+finally:p.stdin.close()
+if p.wait()!=0:raise RuntimeError('Render failed')
+if OUT.stat().st_size>200*1024*1024:raise RuntimeError('Oversize media')

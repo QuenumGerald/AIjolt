@@ -14,7 +14,9 @@ export function postPayload(channel,account,text,{mode='draft',at,media=[],threa
   if(!['draft','schedule','immediate','auto'].includes(mode))throw new Error('Invalid mode');
   if(mode==='schedule'&&(!Number.isFinite(Date.parse(at))||Date.parse(at)<Date.now()+60_000))throw new Error('Future date required');
   if(mode==='auto'&&channel!=='klieg')throw new Error('Auto schedule only for timeless content; never for jobs/news');
-  if(media.some(m=>!m.id||m.type!=='photo'))throw new Error('Only validated photo IDs are supported');
+  const video=media.some(m=>m.type==='video');
+  if(video&&(channel!=='klieg'||media.length!==1||thread.length||!media[0].id||!Array.isArray(media[0].thumbnails)||!media[0].thumbnails.length))throw new Error('Only one validated Klieg video is supported');
+  if(!video&&media.some(m=>!m.id||m.type!=='photo'))throw new Error('Only validated photo IDs are supported');
   const target={id:found.id};
   if(!Array.isArray(thread)||thread.length>24||thread.some(t=>typeof t!=='string'||!t.trim()||t.replace(/https?:\/\/[^\s]+/g,'x'.repeat(23)).length>265))throw Error('Invalid thread replies');
   if(thread.length){
@@ -22,7 +24,7 @@ export function postPayload(channel,account,text,{mode='draft',at,media=[],threa
     target.comments=thread.map(text=>({text}));
   }
   if(mode==='schedule')target.scheduled_at=new Date(at).toISOString();
-  const post={networks:{twitter:{type:media.length?'photo':'status',text,...(media.length?{media}: {})}},accounts:[target]};
+  const post={networks:{twitter:{type:video?'video':media.length?'photo':'status',text,...(media.length?{media:video?media.map(({type,...m})=>m):media}: {})}},accounts:[target]};
   if(mode==='auto')post.auto=true;
   return {bulk:{state:mode==='draft'?'draft':'scheduled',posts:[post]}};
 }
@@ -87,7 +89,7 @@ export class Publer {
     await this.poll(job_id);
     for(let i=0;i<5;i++){
       const rows=(await this.list(mode==='draft'?'draft':'scheduled',query)).posts.filter(p=>p.account_id===this.account.id&&p.text===text);
-      if(rows.length===1){const p=await this.get(rows[0].id);if(p.text!==text)throw new PublerError('Text mismatch',{ambiguous:true});if(options.thread?.length){const comments=p.comments??rows[0].comments;if(!Array.isArray(comments)||comments.length!==options.thread.length||comments.some((c,i)=>c.text!==options.thread[i]))throw new PublerError('Thread replies not verified',{ambiguous:true});}if(mode==='draft'&&(p.state!=='draft'||p.scheduled_at))throw new PublerError('Unexpected draft state',{ambiguous:true});if(mode==='schedule'&&(normalizeState(p)!=='queued'||Math.abs(Date.parse(p.scheduled_at)-Date.parse(options.at))>1000||!Number.isFinite(Date.parse(p.scheduled_at))))throw new PublerError('Unexpected schedule state/time',{ambiguous:true});return p;}
+      if(rows.length===1){const p=await this.get(rows[0].id);if(p.text!==text)throw new PublerError('Text mismatch',{ambiguous:true});if(options.media?.[0]?.type==='video'&&(!Array.isArray(p.media)||!p.media.some(m=>m.id===options.media[0].id)))throw new PublerError('Video attachment not verified',{ambiguous:true});if(options.thread?.length){const comments=p.comments??rows[0].comments;if(!Array.isArray(comments)||comments.length!==options.thread.length||comments.some((c,i)=>c.text!==options.thread[i]))throw new PublerError('Thread replies not verified',{ambiguous:true});}if(mode==='draft'&&(p.state!=='draft'||p.scheduled_at))throw new PublerError('Unexpected draft state',{ambiguous:true});if(mode==='schedule'&&(normalizeState(p)!=='queued'||Math.abs(Date.parse(p.scheduled_at)-Date.parse(options.at))>1000||!Number.isFinite(Date.parse(p.scheduled_at))))throw new PublerError('Unexpected schedule state/time',{ambiguous:true});return p;}
       if(rows.length>1)throw new PublerError('Duplicate or ambiguous matches',{ambiguous:true});
       await sleep(1000);
     }
@@ -103,6 +105,14 @@ export class Publer {
   async competitors(){return this.request('/competitors/'+this.account.id);}
   async competitorInsights(){return this.request('/analytics/'+this.account.id+'/post_insights',{params:{competitors:'true'}});}
   async bestTimes(){return this.request('/analytics/'+this.account.id+'/best_times');}
+  async uploadVideo(file){
+    if(this.channel!=='klieg')throw new Error('Video upload limited to Klieg');
+    const bytes=await readFile(file);if(bytes.length<10000||bytes.length>20*1024*1024||bytes.subarray(4,8).toString()!=='ftyp')throw new Error('Invalid MP4 or size');
+    const f=new FormData();f.append('file',new Blob([bytes],{type:'video/mp4'}),'klieg.mp4');f.append('in_library','false');
+    const video=await this.request('/media',{method:'POST',body:f});
+    if(!/^[a-f0-9]{24}$/i.test(video.id||'')||video.type!=='video'||!Array.isArray(video.thumbnails)||!video.thumbnails.length||video.validity?.twitter?.video===false)throw new Error('Video media upload not confirmed');
+    return {id:video.id,type:'video',thumbnails:video.thumbnails,default_thumbnail:0};
+  }
   async uploadPhoto(file,caption=''){
     const bytes=await readFile(file);if(bytes.length>5*1024*1024)throw new Error('Image exceeds X photo limit');
     const f=new FormData();f.append('file',new Blob([bytes],{type:'image/png'}),'card.png');f.append('in_library','false');

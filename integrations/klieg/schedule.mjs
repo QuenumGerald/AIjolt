@@ -1,4 +1,6 @@
-import {readFile,mkdir,rmdir} from 'node:fs/promises';
+import {readFile,mkdir,rmdir,stat} from 'node:fs/promises';
+import {resolve,dirname,basename} from 'node:path';
+import {videoCaption,TOPICS} from './video/dataset.mjs';
 import {pathToFileURL} from 'node:url';
 import {Publer,normalizeState} from '../publer/publer.mjs';
 import {saveAtomic,renderVerified} from './queue.mjs';
@@ -30,9 +32,29 @@ export function makePlan(queue,ledger,{now=Date.now(),externalPosts=0,maxPosts=D
  const at=new Date(now+5*60_000).toISOString();
  return {...planned,at};
 }
-export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),externalPosts=0,live=false,maxPosts=DEFAULT_POSTS}){
- const plan=makePlan(queue,ledger,{now,externalPosts,maxPosts});
+export function selectMixedPlan(queue,ledger,videoQueue,{now=Date.now(),externalPosts=0,maxPosts=DEFAULT_POSTS,maxVideos=4}={}){
+ const list=makePlan(queue,ledger,{now,externalPosts,maxPosts});
+ if(!videoQueue||videoQueue.schema!==1||!Array.isArray(videoQueue.candidates))return list;
+ const recent=ledger.entries.filter(e=>now-Date.parse(e.at)<DAY),used=recent.reduce((n,e)=>n+e.count,0)+externalPosts;
+ if(recent.length>=MAX_THREADS||used+1>maxPosts||recent.filter(e=>e.kind==='video').length>=maxVideos||recent.at(-1)?.kind==='video'&&list)return list;
+ const video=videoQueue.candidates.find(c=>/^[a-f0-9]{64}$/.test(c.id)&&TOPICS.some(t=>t.id===c.topic)&&now-Date.parse(c.verifiedAt)>=0&&now-Date.parse(c.verifiedAt)<=DAY*7&&!ledger.entries.some(e=>now-Date.parse(e.at)<RECENT&&(e.topic===c.topic||e.id===c.id)));
+ return video?{...video,kind:'video',at:new Date(now+5*60_000).toISOString()}:list;
+}
+export async function verifyVideo(plan,dir){
+ const input=resolve(dir,plan.id+'.json'),media=resolve(dir,plan.id+'.mp4');if(resolve(plan.input)!==input||resolve(plan.mp4)!==media)throw Error('Video outside approved state directory');
+ const d=JSON.parse(await readFile(input,'utf8')),topic=TOPICS.find(t=>t.id===plan.topic);
+ if(d.id!==plan.id||d.topic!==plan.topic||d.quality!=='official_source'||d.source.url!=='https://data.worldbank.org/indicator/'+d.topic||d.title!==topic.title||d.metric!==topic.metric||videoCaption(d)!==plan.caption)throw Error('Video evidence mismatch');
+ const st=await stat(media);if(!st.isFile()||st.size<10000||st.size>20*1024*1024)throw Error('Video file missing or invalid');return {data:d,media};
+}
+export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),externalPosts=0,live=false,maxPosts=DEFAULT_POSTS,videoQueue,videoDir,videoEnabled=false}){
+ const plan=videoEnabled?selectMixedPlan(queue,ledger,videoQueue,{now,externalPosts,maxPosts}):makePlan(queue,ledger,{now,externalPosts,maxPosts});
  if(!plan)return {status:'no_fresh_verified_content_or_capacity'};
+ if(plan.kind==='video'){
+  const {data,media}=await verifyVideo(plan,videoDir);if(!live)return {status:'preview',kind:'video',topic:plan.topic,count:1,at:plan.at};
+  const entry={id:plan.id,topic:plan.topic,kind:'video',at:plan.at,count:1,state:'reserved',evidence:{source:data.source,years:[data.series[0].year,data.series.at(-1).year],verifiedAt:data.verifiedAt}};
+  ledger.entries.push(entry);await persist(ledger);
+  try{const asset=await client.uploadVideo(media);entry.mediaId=asset.id;await persist(ledger);const post=await client.prepare(plan.caption,{mode:'schedule',at:plan.at,media:[asset]});if(normalizeState(post)!=='queued')throw Error('Video schedule not confirmed');entry.state='queued';entry.providerId=post.id;await persist(ledger);return {status:'queued_not_published',kind:'video',topic:plan.topic,count:1,id:post.id,at:entry.at};}catch(e){entry.state='ambiguous';await persist(ledger);throw Error('Video attempt needs manual reconciliation; no retry: '+e.message);}
+ }
  if(!live)return {status:'preview',topic:plan.topic,count:plan.posts.length,at:plan.at};
  const entry={id:plan.id,topic:plan.topic,at:plan.at,count:plan.posts.length,state:'reserved',...(plan.cooldownKey?{cooldownKey:plan.cooldownKey}:{}),evidence:{source:plan.data.source,year:plan.data.year,indicator:plan.data.indicator,coverage:plan.data.coverage,ranked:plan.data.ranked,hook:plan.hook??'ranking',teaser:plan.teaser,verifiedAt:plan.verifiedAt}};
  ledger.entries.push(entry);await persist(ledger);
@@ -92,6 +114,7 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
    externalPosts=await providerCapacity(client);
 
   }
-  console.log(JSON.stringify(await scheduleOne({client,queue,ledger,persist:data=>saveAtomic(dir+'/ledger.json',data),externalPosts,live,maxPosts:Number(process.env.KLIEG_DAILY_MAX||DEFAULT_POSTS)})));
+  const videoEnabled=process.env.KLIEG_VIDEO_MIX==='enabled',videoDir=dir+'/videos',videoQueue=videoEnabled?await load(videoDir+'/video-queue.json',null):null;
+  console.log(JSON.stringify(await scheduleOne({client,queue,ledger,persist:data=>saveAtomic(dir+'/ledger.json',data),externalPosts,live,maxPosts:Number(process.env.KLIEG_DAILY_MAX||DEFAULT_POSTS),videoQueue,videoDir,videoEnabled})));
  }finally{await rmdir(lock);}
 }

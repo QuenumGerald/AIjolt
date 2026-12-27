@@ -1,0 +1,9 @@
+# Klieg video + text mix
+
+The approved editorial video design is 720×840, 60fps, 36 seconds. Python Pillow draws original graphics; FFmpeg encodes H.264. No GMI video credits. Source credit and interpolation details are included in the X caption, not the video. The end reveals the leader.
+
+`node integrations/klieg/video/dataset.mjs STATE_DIR/videos batch` prepares up to ten different available videos, with Luna ordering, official time series, complete coverage checks and no fabricated values. `KLIEG_GMI_KEY_FILE` points to the existing secret. `rareCandidate` lets Luna transform externally obtained documented excerpts into a draft dataset; it is deliberately not automatic publication without evidence acceptance. No direct X API, no new subscriptions. Batch errors exclude the topic rather than inventing missing series. Dates use actual annual observations, visual interpolation between observations, and bars scaled to leader.
+
+`KLIEG_VIDEO_MIX=enabled` activates the shared text/video scheduler after integration test. By default unchanged list-only schedule. Video slots replace list slots, at most four videos in a rolling day and no daily-cap increase. The shared ledger blocks recent duplicate topics across formats, holds ambiguous attempts, and preserves attribution. No retries on uncertain upload/schedule. A failed video source does not trigger a write. Keep batch files until provider confirmation and review. For deployment on Ubuntu with FFmpeg: `apt install --no-install-recommends python3-pil fonts-noto-core fonts-noto-color-emoji fonts-freefont-ttf`. Never commit generated files, secret keys, production ledger or credentials.
+
+Preview with `KLIEG_VIDEO_MIX=enabled node integrations/klieg/schedule.mjs STATE_DIR preview`. Actual video uploads require `Publer.uploadVideo`; validate the returned media ID and thumbnails, and verify post content after scheduling. Respect X account status and do not increase cadence to evade restrictions.
