@@ -14,3 +14,13 @@ test('long ranking split preserves every entry in order; CTA except last',()=>{
  assert.ok(!posts.at(-1).includes(CONTINUATION));
  assert.deepEqual(posts.flatMap(p=>p.split('\n').filter(l=>/^\d+\. /.test(l)).map(l=>Number(l.split('.')[0]))),ranked.map(r=>r.rank));
 });
+test('continuation appears in first screen, after at most two rows; remaining entries preserved',()=>{
+ const ranked=Array.from({length:20},(_,i)=>({rank:i+1,name:'Economy '+(i+1),code:'FRA',value:100-i}));
+ const posts=splitRanking({title:'Where does your money go furthest?',year:2025,ranked,source:'https://example.com/data',sourceLabel:'Verified official data',iso2ByIso3:{FRA:'FR'}});
+ const root=posts[0].split('\n');
+ assert.equal(root.filter(x=>/^\d+\. /.test(x)).length,2);
+ assert.equal(root.at(-1),'Show more ↓ (thread)');
+ assert.ok(root.length<=6);
+ assert.ok(posts.every(p=>xLength(p)<=265));
+ assert.equal(posts.flatMap(p=>p.split('\n').filter(l=>/^\d+\. /.test(l))).length,20);
+});

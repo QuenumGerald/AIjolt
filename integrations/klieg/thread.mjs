@@ -1,6 +1,7 @@
 import {makeHydroRanking} from './ember.mjs';
 import {pathToFileURL} from 'node:url';
-export const CONTINUATION='Show more';
+export const CONTINUATION='Show more ↓ (thread)';
+const ROOT_ROWS=2;
 const MAX=265;
 export const xLength=s=>s.replace(/https?:\/\/[^\s]+/g,'x'.repeat(23)).length;
 export function flag(iso2){
@@ -17,8 +18,14 @@ export function splitRanking({title,year,ranked,source,sourceLabel,iso2ByIso3={}
   return `${r.rank}. ${flag(iso2ByIso3[r.code])} ${r.name}: ${format(r.value)}`;
  });
  const sourceLine=`Source: ${sourceLabel}\n${source}`;
- const chunks=[];let current=[];
- for(const row of rows){
+ const root=[];
+ for(const row of rows.slice(0,ROOT_ROWS)){
+  if(xLength([header+' (99/99)','',...root,row,'',CONTINUATION].join('\n'))>MAX)break;
+  root.push(row);
+ }
+ if(!root.length)throw Error('First ranking row cannot fit with continuation');
+ const chunks=[root];let current=[];
+ for(const row of rows.slice(root.length)){
   const next=current.concat(row);const test=[header+' (99/99)','',...next,'',CONTINUATION].join('\n');
   if(xLength(test)>MAX&&current.length){chunks.push(current);current=[row];}else current=next;
  }
