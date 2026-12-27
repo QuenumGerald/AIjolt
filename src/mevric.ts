@@ -3,6 +3,7 @@ import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { MevricPubler, PublerError, publerConfig } from './mevric-publer.js';
+import { sportsFeeds, isTrustedSportsArticle, assessSportsHeadline, newSportsPublishers } from './mevric-sports.js';
 import { assessEditorialStory, isSameNewsEvent, isHotUsAlert, materialEventUpdate } from './mevric-editorial.js';
 
 const sportsMode = process.env.MEVRIC_TOPIC === "sports";
@@ -18,7 +19,7 @@ const newsFeeds = [
   { url: 'https://moxie.foxnews.com/google-publisher/us.xml', publisher: 'Fox News' },
   { url: 'https://www.cbsnews.com/latest/rss/main', publisher: 'CBS News' },
 ] as const;
-const feeds = sportsMode ? [...["football","formula1","tennis","basketball","american-football","boxing","mixed-martial-arts","rugby-union","cricket"].map(sport => ({url:`https://feeds.bbci.co.uk/sport/${sport}/rss.xml`,publisher:"BBC"})), ...["sport","football","sport/nba","sport/nfl","sport/tennis"].map(path=>({url:`https://www.theguardian.com/${path}/rss`,publisher:"Guardian Sport"})), ...["12040","12028"].map(id=>({url:`https://www.skysports.com/rss/${id}`,publisher:"Sky Sports"})), {url:"https://www.motorsport.com/rss/f1/news/",publisher:"Motorsport"}] : newsFeeds;
+export const feeds = sportsMode ? sportsFeeds : newsFeeds;
 
 // All URLs kept in a strict publisher allowlist (never trust arbitrary RSS links).
 function trustedArticleUrl(raw: string, publisher: string): string | undefined {
@@ -26,7 +27,7 @@ function trustedArticleUrl(raw: string, publisher: string): string | undefined {
     const url = new URL(raw);
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return;
     const host = url.hostname.toLowerCase();
-    const sportsAllowed = sportsMode && ((publisher === "Guardian Sport" && host === "www.theguardian.com" && /^\/(sport|football)\//.test(url.pathname)) || (publisher === "Sky Sports" && host === "www.skysports.com" && /\/news\//.test(url.pathname)) || (publisher === "Motorsport" && host === "www.motorsport.com" && url.pathname.startsWith("/f1/news/")) || (publisher === "BBC" && ["www.bbc.co.uk","www.bbc.com"].includes(host) && url.pathname.startsWith("/sport/")));
+    const sportsAllowed = sportsMode && isTrustedSportsArticle(url,publisher);
     const allowed = publisher === 'NPR' ? (host === 'npr.org' || host.endsWith('.npr.org'))
       : publisher === 'BBC' ? (host === 'bbc.co.uk' || host.endsWith('.bbc.co.uk') || host === 'bbc.com' || host.endsWith('.bbc.com'))
       : publisher === 'ABC News' ? (host === 'abcnews.go.com' || host === 'abcnews.com' || host === 'www.abcnews.com')
@@ -215,11 +216,14 @@ function database() {
   return db;
 }
 export async function collect(): Promise<void> {
-  const results = await Promise.allSettled(feeds.map(async feed => {
+  const results: PromiseSettledResult<Story[]>[] = [];
+  // Bound sports collection to six simultaneous feeds on the small live server.
+  const width = sportsMode ? 6 : feeds.length;
+  for(let i=0;i<feeds.length;i+=width) results.push(...await Promise.allSettled(feeds.slice(i,i+width).map(async feed => {
     const response = await fetch(feed.url, { signal: AbortSignal.timeout(7000), headers: { 'user-agent': 'Mevric/1.0 (news reader)' } });
     if (!response.ok) throw new Error(`${feed.publisher} RSS HTTP ${response.status}`);
     return parseFeed(await response.text(), Date.now(), feed.publisher);
-  }));
+  })));
   for (const result of results) if (result.status === 'rejected') console.error('Feed error:', result.reason);
   if (results.every(result => result.status === 'rejected')) throw new Error('All news feeds failed');
   const db = database();
@@ -319,11 +323,12 @@ export function selectEditorialStory(db: Database.Database, now = Date.now(), cu
   // necessary for 40-50/day. A hot US ALERT still requires <=90 minutes.
   const since = new Date(Math.max(cutoverAt, now - (sportsMode ? 12 : 8) * 3600_000)).toISOString();
   const sentSince = new Date(now - 24 * 3600_000).toISOString();
-  const rows = db.prepare("SELECT url,title,publisher,published_at AS publishedAt,media_url AS mediaUrl,media_kind AS mediaKind FROM stories WHERE status='new' AND publisher IN ('NPR','BBC','ABC News','Fox News','CBS News','Guardian Sport','Sky Sports','Motorsport') AND published_at >= ? ORDER BY published_at DESC LIMIT 1000")
-    .all(since) as StoredStory[];
+  const publishers = sportsMode ? ['BBC','Guardian Sport','Sky Sports','Motorsport',...newSportsPublishers] : ['NPR','BBC','ABC News','Fox News','CBS News'];
+  const rows = db.prepare("SELECT url,title,publisher,published_at AS publishedAt,media_url AS mediaUrl,media_kind AS mediaKind FROM stories WHERE status='new' AND publisher IN ("+publishers.map(()=>'?').join(',')+") AND published_at >= ? ORDER BY published_at DESC LIMIT 1000")
+    .all(...publishers,since) as StoredStory[];
   const sent = db.prepare("SELECT url,title,publisher,published_at AS publishedAt FROM stories WHERE status IN ('queued','attempted','published','provider_failed') AND attempted_at >= ? ORDER BY attempted_at DESC LIMIT 5000")
     .all(sentSince) as Story[];
-  const ranked = rows.filter(story => !sportsMode || !!trustedArticleUrl(story.url,story.publisher)).map(story => ({ story, assessment: sportsMode ? {eligible: !/\b(?:quiz|podcast|watch live|betting odds|predictions)\b/i.test(story.title),priority: /\b(?:wins?|won|beats?|defeats?|signs?|confirmed|record|champion|injury|final)\b/i.test(story.title) ? 120 : 80,reason:"sports"} : assessEditorialStory(story) }))
+  const ranked = rows.filter(story => !sportsMode || !!trustedArticleUrl(story.url,story.publisher)).map(story => ({ story, assessment: sportsMode ? assessSportsHeadline(story.title,story.url) : assessEditorialStory(story) }))
     .filter(item => item.assessment.eligible && Date.parse(item.story.publishedAt) <= now)
     .filter(item => {
       const same = sent.filter(covered => isSameNewsEvent(item.story, covered));
@@ -349,7 +354,7 @@ export async function verifyArticleHeadline(story: Story): Promise<boolean> {
     if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) return false;
     const html=(await response.text()).slice(0,200000);
     const m=[...html.matchAll(/<meta\b[^>]*>/gi)].find(x=>/property=["']og:title["']|name=["']twitter:title["']/i.test(x[0]));
-    const raw=m?.[0].match(/content=["']([^"']+)["']/i)?.[1];
+    const raw=m?.[0].match(/\bcontent\s*=\s*(["'])(.*?)\1/i)?.[2];
     if (!raw) return false;
     const page=decode(raw).replace(/\s*[|–—-]\s*(?:BBC|ABC News|CBS News|Fox News|NPR).*$/i,'');
     const key=(t:string)=>new Set(headlineKey(t).split(' ').filter(w=>w.length>2));
