@@ -2,8 +2,11 @@
 
 From the live `feature/publer-mevric` release `9709ea2`, keep MevricNews' sports
 mode, exact original headline + URL + #Sports, 15-minute spacing and 90/24h cap.
-Add independent ESPN (14 feeds), CBS Sports (9), Independent Sport (6), and MLB
-(1). Existing BBC, Guardian, Sky, and Motorsport feeds remain unchanged (17).
+Add direct CBS Sports (9), Independent Sport (6), Sporting News, Cycling News,
+Autosport, Football Espana, Football Italia, and Get French Football News;
+plus one BBC broad sports feed and six Guardian sports sections. ESPN/MLB
+worked locally but were unavailable from m365; they are not shipped. The
+initial 17 feeds remain, giving 45 candidate feeds total.
 Restrict each source to its own known sports article paths. Keep the existing
 12h freshness and original cutover timestamp. No syndicated Yahoo links,
 bookmaking/prediction sections, fantasy advice, odds, watching instructions,
@@ -16,13 +19,14 @@ actual current RSS + HTML headlines + original URL and character limits, with no
 DB writes or publication. Counts are snapshots of potential supply; some may
 already be in the production history or predate cutover.
 
-2026-12-27 15:43 UTC local snapshot (before deployment): 47/47 feed requests
-successful, 110 distinct URLs within 12h, 101 pass editorial and text length,
-76 pass direct article headline verification. Existing publishers contribute 15;
-new publishers 61 (ESPN 46, CBS Sports 2, Independent Sport 8, MLB 5), of which 19
-published within the previous hour. Do not equate this snapshot to guaranteed
-90 posts daily; continue refusing duplicates and unverified items. New RSS
-sources permit filling more of the existing 90/day cap if genuinely available.
+Initial local snapshot succeeded on ESPN and MLB, but m365 direct requests
+were blocked: do not use unavailable sources or attempt to circumvent. The
+first m365 check yielded 25 verified articles, versus 15 from the original
+feeds. The revised set uses alternative direct publisher feeds accessible from
+m365. Do not equate a supply snapshot to guaranteed 90 posts daily; continue
+refusing duplicates and unverified items. Keep this release staged pending
+account-status review; no cadence increase, automated posting or operational
+change is authorized by the source check itself.
 
 Deployment: build and test in the same live image with network disabled for
 unit tests, then run `scripts/mevric-source-check.mjs` with read-only network

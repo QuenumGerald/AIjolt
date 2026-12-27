@@ -2,21 +2,21 @@ import {describe,it,expect,vi} from 'vitest';
 import Database from 'better-sqlite3';
 import {sportsFeeds,isTrustedSportsArticle,assessSportsHeadline,newSportsPublishers} from '../src/mevric-sports.js';
 const fixtures=[
- {publisher:'ESPN',url:'https://www.espn.com/nba/story/_/id/12345/championship-final',title:"Team's captain confirms championship win"},
+ {publisher:'Sporting News',url:'https://www.sportingnews.com/us/nba/dallas-mavericks/news/championship-final/12345678901234567890123a',title:"Team's captain confirms championship win"},
  {publisher:'CBS Sports',url:'https://www.cbssports.com/nfl/news/team-signs-new-player/',title:'Team signs new player before final'},
  {publisher:'Independent Sport',url:'https://www.independent.co.uk/sport/football/club-wins-final-b1234567.html',title:'Club wins final after scoring twice'},
- {publisher:'MLB',url:'https://www.mlb.com/news/player-sets-record',title:'Player sets new league record'},
+ {publisher:'Cycling News',url:'https://www.cyclingnews.com/news/player-sets-record/',title:'Player sets new league record'},
 ];
 describe('Verified sports source expansion',()=>{
   it('only accepts direct, publisher-specific sports article URLs, not betting sections, impersonators or other accounts',()=>{
     for (const f of fixtures) expect(isTrustedSportsArticle(new URL(f.url),f.publisher)).toBe(true);
     for (const f of [
-      {publisher:'ESPN',url:'https://www.espn.com.evil.example/nba/story/_/id/12345/news'},
-      {publisher:'ESPN',url:'https://www.espn.com/espn/feature/story/_/page/bracketology/foo'},
+      {publisher:'Sporting News',url:'https://www.sportingnews.com.evil.example/us/nba/news/championship-final/12345678901234567890123a'},
+      {publisher:'Sporting News',url:'https://www.sportingnews.com/us/betting/news/championship-final/12345678901234567890123a'},
       {publisher:'CBS Sports',url:'https://www.cbssports.com/betting/news/foo/'},
       {publisher:'CBS Sports',url:'https://www.cbssports.com/prediction/news/foo/'},
       {publisher:'Independent Sport',url:'https://www.independent.co.uk/news/world/bar-b1234567.html'},
-      {publisher:'MLB',url:'https://www.mlb.com/tickets'},
+      {publisher:'Cycling News',url:'https://www.cyclingnews.com/tickets'},
     ])expect(isTrustedSportsArticle(new URL(f.url),f.publisher)).toBe(false);
     expect(newSportsPublishers.every(p=>sportsFeeds.some(f=>f.publisher===p))).toBe(true);
   });
@@ -40,7 +40,7 @@ describe('Verified sports source expansion',()=>{
         expect(await m.verifyArticleHeadline({...fixtures[0],publishedAt})).toBe(true);spy.mockRestore();
       }finally{db.close();}
       delete process.env.MEVRIC_TOPIC;vi.resetModules();const news=await import('../src/mevric.js');
-      expect(news.parseFeed('<rss><item><title>'+fixtures[0].title+'</title><link>'+fixtures[0].url+'</link><pubDate>'+publishedAt+'</pubDate></item></rss>',now,'ESPN')).toHaveLength(0);
+      expect(news.parseFeed('<rss><item><title>'+fixtures[0].title+'</title><link>'+fixtures[0].url+'</link><pubDate>'+publishedAt+'</pubDate></item></rss>',now,'Sporting News')).toHaveLength(0);
     }finally{if(old===undefined)delete process.env.MEVRIC_TOPIC;else process.env.MEVRIC_TOPIC=old;vi.restoreAllMocks();vi.resetModules();}
   });
 });
