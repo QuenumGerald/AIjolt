@@ -14,13 +14,22 @@ const RECENT=90*DAY;
 export const MAX_POSTS=100;
 export const DEFAULT_POSTS=60;
 export const MAX_THREADS=9;
+export function rollingUsage(ledger,at){
+ if(!Number.isFinite(at)||!Array.isArray(ledger.entries))throw Error('Invalid ledger timing');
+ const entries=ledger.entries.map(e=>{const time=Date.parse(e.at);if(!Number.isFinite(time)||!Number.isSafeInteger(e.count)||e.count<1)throw Error('Invalid ledger entry');return {...e,time};});
+ const ends=[at,...entries.filter(e=>e.time>at&&e.time<at+DAY).map(e=>e.time)];
+ const max={threads:0,posts:0,videos:0};
+ for(const end of ends){const window=entries.filter(e=>e.time>end-DAY&&e.time<=end);max.threads=Math.max(max.threads,window.length);max.posts=Math.max(max.posts,window.reduce((n,e)=>n+e.count,0));max.videos=Math.max(max.videos,window.filter(e=>e.kind==='video').length);}
+ const prior=entries.filter(e=>e.time<=at).sort((a,b)=>a.time-b.time).at(-1);
+ return {...max,lastKind:prior?.kind};
+}
 export function makePlan(queue,ledger,{now=Date.now(),externalPosts=0,maxPosts=DEFAULT_POSTS,maxThreads=MAX_THREADS}={}){
- if(!Number.isSafeInteger(externalPosts)||externalPosts<0||!Number.isSafeInteger(maxPosts)||maxPosts<1||maxPosts>MAX_POSTS||maxThreads>MAX_THREADS)throw Error('Unsafe publication cap');
+ if(!Number.isSafeInteger(externalPosts)||externalPosts<0||!Number.isSafeInteger(maxPosts)||maxPosts<1||maxPosts>MAX_POSTS||!Number.isSafeInteger(maxThreads)||maxThreads<1||maxThreads>MAX_THREADS)throw Error('Unsafe publication cap');
  if(queue.schema!==1||!Array.isArray(queue.candidates)||!Array.isArray(ledger.entries))throw Error('Invalid state');
  if(ledger.entries.some(e=>e.state==='reserved'||e.state==='ambiguous'))throw Error('Unresolved prior attempt; review manually before scheduling');
- const recent=ledger.entries.filter(e=>now-Date.parse(e.at)<DAY);
- if(recent.length>=maxThreads)return null;
- const used=recent.reduce((n,e)=>n+e.count,0)+externalPosts;
+ const usage=rollingUsage(ledger,now+5*60_000);
+ if(usage.threads>=maxThreads)return null;
+ const used=usage.posts+externalPosts;
  const planned=queue.candidates.find(c=>{
   const age=now-Date.parse(c.verifiedAt);
   return age>=0&&age<=DAY*7&&Array.isArray(c.posts)&&c.posts.length>=2&&c.posts.length<=25&&used+c.posts.length<=maxPosts&&!ledger.entries.some(e=>now-Date.parse(e.at)<RECENT&&(e.topic===c.topic||e.id===c.id||(c.cooldownKey&&e.cooldownKey===c.cooldownKey)));
@@ -37,8 +46,9 @@ export function makePlan(queue,ledger,{now=Date.now(),externalPosts=0,maxPosts=D
 export function selectMixedPlan(queue,ledger,videoQueue,{now=Date.now(),externalPosts=0,maxPosts=DEFAULT_POSTS,maxVideos=4}={}){
  const list=makePlan(queue,ledger,{now,externalPosts,maxPosts});
  if(!videoQueue||videoQueue.schema!==1||!Array.isArray(videoQueue.candidates))return list;
- const recent=ledger.entries.filter(e=>now-Date.parse(e.at)<DAY),used=recent.reduce((n,e)=>n+e.count,0)+externalPosts;
- if(recent.length>=MAX_THREADS||used+1>maxPosts||recent.filter(e=>e.kind==='video').length>=maxVideos||recent.at(-1)?.kind==='video'&&list)return list;
+ if(!Number.isSafeInteger(maxVideos)||maxVideos<0||maxVideos>4)throw Error('Unsafe video cap');
+ const usage=rollingUsage(ledger,now+5*60_000),used=usage.posts+externalPosts;
+ if(usage.threads>=MAX_THREADS||used+1>maxPosts||usage.videos>=maxVideos||usage.lastKind==='video'&&list)return list;
  const video=videoQueue.candidates.find(c=>c.mode!=='reveal'&&/^[a-f0-9]{64}$/.test(c.id)&&(TOPICS.some(t=>t.id===c.topic)||topics.some(t=>t.indicator===c.topic)||/^LUNA\.TABLE\.[a-f0-9]{20}$/.test(c.topic))&&now-Date.parse(c.verifiedAt)>=0&&now-Date.parse(c.verifiedAt)<=DAY*7&&!ledger.entries.some(e=>now-Date.parse(e.at)<RECENT&&(e.topic===c.topic||e.id===c.id)));
  return video?{...video,kind:'video',at:new Date(now+5*60_000).toISOString()}:list;
 }
@@ -73,11 +83,16 @@ export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),ex
 }
 // Publer lists use 0-based pages and return total, without has_more.
 export async function providerCapacity(client,{now=Date.now()}={}){
- let count=0;
+ if(!Number.isFinite(now))throw Error('Invalid provider time');
+ let count=0;const globalSeen=new Set();
+ // Publer date filters use calendar days, not precise timestamps. Ask for
+ // full days with a guard day and count only the exact rolling local window.
+ const fromMs=Math.floor((now-DAY)/DAY)*DAY-DAY;
+ const toMs=Math.ceil((now+DAY)/DAY)*DAY+DAY-1;
+ const from=new Date(fromMs).toISOString(),to=new Date(toMs).toISOString();
+ const timezoneGuard=14*3600000;
  for(const state of ['scheduled','published']){
   const seen=new Set();let total;
-  const from=new Date(now-DAY-3600000).toISOString();
-  const to=new Date(now+DAY+3600000).toISOString();
   for(let page=0;page<20;page++){
    const result=await client.request('/posts',{params:{state,'account_ids[]':ACCOUNT.id,from,to,page}});
    if(!Array.isArray(result.posts))throw Error('Provider history incomplete');
@@ -88,14 +103,12 @@ export async function providerCapacity(client,{now=Date.now()}={}){
    total??=unpaginated?result.posts.length:result.total;
    if(!unpaginated&&total!==result.total)throw Error('Provider history changed during review');
    for(const p of result.posts){
-    if(!p.id||seen.has(p.id)||p.account_id!==ACCOUNT.id)throw Error('Duplicate or mismatched provider history');
-    seen.add(p.id);
+    if(!p.id||globalSeen.has(p.id)||p.account_id!==ACCOUNT.id||typeof p.state!=='string'||!p.state.startsWith(state))throw Error('Duplicate or mismatched provider history');
+    seen.add(p.id);globalSeen.add(p.id);
     const time=Date.parse(p.scheduled_at??p.published_at??p.created_at);
-    if(!Number.isFinite(time)||time<Date.parse(from)||time>Date.parse(to))throw Error('Provider history outside requested range');
-    if(time>=now-DAY&&time<=now+DAY){
-     if(!Array.isArray(p.comments))throw Error('Provider comments incomplete');
-     count+=1+p.comments.length;
-    }
+    if(!Number.isFinite(time)||time<fromMs-timezoneGuard||time>toMs+timezoneGuard)throw Error('Provider history outside requested range');
+    if(!Array.isArray(p.comments))throw Error('Provider comments incomplete');
+    if(time>=now-DAY&&time<=now+DAY)count+=1+p.comments.length;
    }
    if(seen.size===total)break;
    if(seen.size>total||!result.posts.length||page===19)throw Error('Provider pagination incomplete');
@@ -114,14 +127,18 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const lock=dir+'/schedule.lock';await mkdir(lock,{mode:0o700});
  try{
   const queue=await load(dir+'/queue.json',null),ledger=await load(dir+'/ledger.json',{entries:[]});
+  if(!slotAvailable(ledger,now+5*60_000,150)){
+   console.log(JSON.stringify({status:'slot_already_covered_or_too_close'}));
+  }else{
   const client=live?new Publer({keyFile:process.env.KLIEG_PUBLER_KEY_FILE,channel:'klieg',account:ACCOUNT,workspace:WORKSPACE,allowKliegSchedule:true}):null;
   let externalPosts=0;
   if(live){
    await client.health();
-   externalPosts=await providerCapacity(client);
+   externalPosts=await providerCapacity(client,{now:now+5*60_000});
 
   }
   const videoEnabled=process.env.KLIEG_VIDEO_MIX==='enabled',videoDir=dir+'/videos',videoQueue=videoEnabled?await load(videoDir+'/video-queue.json',null):null;
   console.log(JSON.stringify(await scheduleOne({client,queue,ledger,persist:data=>saveAtomic(dir+'/ledger.json',data),externalPosts,live,maxPosts:Number(process.env.KLIEG_DAILY_MAX||DEFAULT_POSTS),videoQueue,videoDir,videoEnabled,now,minSpacingMinutes:150})));
+  }
  }finally{await rmdir(lock);}
 }

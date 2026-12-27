@@ -37,7 +37,7 @@ test('provider queued is not published, exactly one request with native replies'
 test('provider pagination counts each thread reply, validates totals and date range',async()=>{
  const {providerCapacity,ACCOUNT}=await import('./schedule.mjs');
  let calls=0;
- const row=i=>({id:'id'+i,account_id:ACCOUNT.id,scheduled_at:now.toISOString(),comments:[{},{}]});
+ const row=i=>({id:'id'+i,account_id:ACCOUNT.id,state:'scheduled',scheduled_at:now.toISOString(),comments:[{},{}]});
  const client={request:async(path,{params})=>{calls++;assert.ok(params.from&&params.to);return params.state==='scheduled'?{total:2,posts:[row(params.page)]}:{total:0,posts:[]};}};
  assert.equal(await providerCapacity(client,{now:+now}),6);assert.equal(calls,3);
  await assert.rejects(providerCapacity({request:async()=>({total:2,posts:[row(0)]})},{now:+now}),/Duplicate/);
@@ -45,7 +45,7 @@ test('provider pagination counts each thread reply, validates totals and date ra
 test('dated provider response total null is complete, not paginated',async()=>{
  const {providerCapacity,ACCOUNT}=await import('./schedule.mjs');
  let calls=0;
- const client={request:async(path,{params})=>{calls++;assert.equal(params.page,0);return {total:null,posts:params.state==='published'?[{id:'p',account_id:ACCOUNT.id,scheduled_at:now.toISOString(),comments:[]}]:[]};}};
+ const client={request:async(path,{params})=>{calls++;assert.equal(params.page,0);return {total:null,posts:params.state==='published'?[{id:'p',account_id:ACCOUNT.id,state:'published',scheduled_at:now.toISOString(),comments:[]}]:[]};}};
  assert.equal(await providerCapacity(client,{now:+now}),1);assert.equal(calls,2);
 });
 test('catalog metadata cannot become publishable without exact approved adapter and fresh coverage',async()=>{
@@ -70,4 +70,23 @@ test('Luna can generate a generic teaser but cannot alter factual ranking or smu
  assert.ok(ordered.candidates[0].posts[0].includes('GDP per person'));
  assert.equal(ordered.candidates[0].data,q.candidates[0].data);
  assert.ok(makePlan(ordered,{entries:[]},{now:+now}));
+});
+
+test('provider calendar-day overfetch is counted only in exact 24h windows',async()=>{
+ const {providerCapacity,ACCOUNT}=await import('./schedule.mjs');
+ const hour=3600000;
+ const row=(id,offset,state='scheduled')=>({id,account_id:ACCOUNT.id,state,scheduled_at:new Date(+now+offset*hour).toISOString(),comments:[{}]});
+ const client={request:async(path,{params})=>{assert.equal(new Date(params.from).getUTCHours(),0);assert.equal(new Date(params.to).getUTCHours(),23);return {total:null,posts:params.state==='scheduled'?[row('inside',23),row('future',26),row('past',-26)]:[row('published',-23,'published')]};}};
+ assert.equal(await providerCapacity(client,{now:+now}),4);
+ await assert.rejects(providerCapacity({request:async()=>({total:null,posts:[row('far',240)]})},{now:+now}),/outside requested range/);
+ await assert.rejects(providerCapacity({request:async()=>({total:null,posts:[{...row('bad',0),comments:null}]})},{now:+now}),/comments incomplete/);
+});
+test('future reservations count in every overlapping rolling window but distant slots do not block',async()=>{
+ const {rollingUsage}=await import('./schedule.mjs'),hour=3600000,at=+now;
+ const e=(offset,count=1,kind)=>({at:new Date(at+offset*hour).toISOString(),count,kind,state:'queued'});
+ const usage=rollingUsage({entries:[e(-22,4,'video'),e(-1,4),e(1,5,'video'),e(22,6,'video'),e(48,50,'video')]},at);
+ assert.deepEqual(usage,{threads:3,posts:15,videos:2,lastKind:undefined});
+ const q=await collect({rank:fakeRank,now,maxTopics:1});
+ assert.ok(makePlan(q,{entries:[e(48,60)]},{now:+now}));
+ assert.equal(makePlan(q,{entries:[e(1,59)]},{now:+now}),null);
 });
