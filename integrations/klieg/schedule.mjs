@@ -55,9 +55,13 @@ export async function providerCapacity(client,{now=Date.now()}={}){
   const to=new Date(now+DAY+3600000).toISOString();
   for(let page=0;page<20;page++){
    const result=await client.request('/posts',{params:{state,'account_ids[]':ACCOUNT.id,from,to,page}});
-   if(!Array.isArray(result.posts)||!Number.isSafeInteger(result.total)||result.total<0)throw Error('Provider history incomplete');
-   total??=result.total;
-   if(total!==result.total)throw Error('Provider history changed during review');
+   if(!Array.isArray(result.posts))throw Error('Provider history incomplete');
+   // Date-filtered Publer lists return all matching rows with total:null.
+   const unpaginated=result.total===null;
+   if(!unpaginated&&(!Number.isSafeInteger(result.total)||result.total<0))throw Error('Provider history incomplete');
+   if(unpaginated&&(page!==0||result.posts.length>200))throw Error('Provider date range excessive');
+   total??=unpaginated?result.posts.length:result.total;
+   if(!unpaginated&&total!==result.total)throw Error('Provider history changed during review');
    for(const p of result.posts){
     if(!p.id||seen.has(p.id)||p.account_id!==ACCOUNT.id)throw Error('Duplicate or mismatched provider history');
     seen.add(p.id);

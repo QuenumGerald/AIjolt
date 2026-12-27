@@ -42,3 +42,9 @@ test('provider pagination counts each thread reply, validates totals and date ra
  assert.equal(await providerCapacity(client,{now:+now}),6);assert.equal(calls,3);
  await assert.rejects(providerCapacity({request:async()=>({total:2,posts:[row(0)]})},{now:+now}),/Duplicate/);
 });
+test('dated provider response total null is complete, not paginated',async()=>{
+ const {providerCapacity,ACCOUNT}=await import('./schedule.mjs');
+ let calls=0;
+ const client={request:async(path,{params})=>{calls++;assert.equal(params.page,0);return {total:null,posts:params.state==='published'?[{id:'p',account_id:ACCOUNT.id,scheduled_at:now.toISOString(),comments:[]}]:[]};}};
+ assert.equal(await providerCapacity(client,{now:+now}),1);assert.equal(calls,2);
+});
