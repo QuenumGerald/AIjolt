@@ -14,3 +14,9 @@ test('bounded non-reasoning model request rejects empty final answer',async()=>{
  return new Response(JSON.stringify({choices:[{message:{content:''}}]}),{status:200});
  }}),/Empty/);
 });
+test('Luna uses its bounded documented non-reasoning parameters',async()=>{
+ const j=await research({base:'https://api.gmi-serving.com/v1',key:'test',fetcher:async(url,request)=>{
+ const body=JSON.parse(request.body);assert.equal(body.model,'openai/gpt-6-luna');assert.equal(body.max_completion_tokens,500);assert.equal(body.reasoning_effort,'none');assert.equal(body.thinking,undefined);
+ return new Response(JSON.stringify({model:'gpt-6-luna',choices:[{message:{content:JSON.stringify(proposal)}}]}),{status:200});
+ }}); assert.equal(j.candidate.publishable,false);
+});

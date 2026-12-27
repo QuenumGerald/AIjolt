@@ -34,3 +34,20 @@ The experiment on 27 December 2026: thinking enabled exhausted 850 and then
 identified Indonesia and Madagascar, but its estimated counts and top-five
 composition were inaccurate. The validated 2022 dataset and card are built
 independently. No LLM-generated numerical values enter the published data.
+
+## Text-first with GPT-6 Luna
+
+Klieg now defaults to GPT-6 Luna via GMI (separate KLIEG_LLM_MODEL override;
+no change to other projects' DeepSeek config). Most posts should be text-only
+rankings. Image generation remains optional. Luna's 27 Dec trial returned the
+hydropower topic in 284 tokens, correctly identifying the five leading
+economies for 2023 but misordering them and estimating some values incorrectly.
+
+The verified list uses a second data source, Ember's yearly global electricity
+data (CC BY 4.0), not World Bank:
+```sh
+node integrations/klieg/ember.mjs 2023 > /tmp/klieg-hydro.json
+```
+Only complete country/economy annual records are used; partial 2025 coverage
+is rejected instead of presenting it as a worldwide ranking. Use the actual
+verified structured data, not the LLM's estimated list.
