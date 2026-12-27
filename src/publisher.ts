@@ -18,7 +18,11 @@ const publerEnabled = config.xProvider === 'publer';
 const publer = publerEnabled ? new PublerClient(config.publer) : null;
 function xEnabled() { return publerEnabled || Boolean(config.buffer.x); }
 function publerCap(): number {
-  return Math.min(config.publer.maxPostsPer24h, config.daily.x || 96, config.daily.xTotal || 96);
+  // Legacy Buffer defaults 42/50 do not silently reduce Publer capacity;
+  // an explicitly configured positive cap still takes precedence.
+  const explicitJobCap = process.env.MAX_POSTS_PER_DAY_X === undefined ? 96 : config.daily.x || 96;
+  const explicitChannelCap = process.env.MAX_X_POSTS_PER_DAY === undefined ? 96 : config.daily.xTotal || 96;
+  return Math.min(config.publer.maxPostsPer24h, explicitJobCap, explicitChannelCap);
 }
 function localPublerClaims(): (string | null)[] {
   return (db.prepare("SELECT provider_id FROM publications WHERE network='x' AND (status='queued' OR (status='published' AND (julianday(created_at)>=julianday('now','-24 hours') OR julianday(due_at)>=julianday('now','-24 hours'))))").all() as {provider_id:string|null}[]).map(row=>row.provider_id);
