@@ -8,7 +8,7 @@ export class PublerError extends Error {
   constructor(message,{status,ambiguous=false}={}){super(message);this.status=status;this.ambiguous=ambiguous;}
 }
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-export function postPayload(channel,account,text,{mode='draft',at,media=[]}={}){
+export function postPayload(channel,account,text,{mode='draft',at,media=[],thread=[]}={}){
   const found=requireAccount(account);
   if(!['nox','mevric','klieg'].includes(channel) || typeof text!=='string' || !text.trim())throw new Error('Invalid channel or text');
   if(!['draft','schedule','immediate','auto'].includes(mode))throw new Error('Invalid mode');
@@ -16,6 +16,11 @@ export function postPayload(channel,account,text,{mode='draft',at,media=[]}={}){
   if(mode==='auto'&&channel!=='klieg')throw new Error('Auto schedule only for timeless content; never for jobs/news');
   if(media.some(m=>!m.id||m.type!=='photo'))throw new Error('Only validated photo IDs are supported');
   const target={id:found.id};
+  if(!Array.isArray(thread)||thread.length>24||thread.some(t=>typeof t!=='string'||!t.trim()||t.replace(/https?:\/\/[^\s]+/g,'x'.repeat(23)).length>265))throw Error('Invalid thread replies');
+  if(thread.length){
+    if(channel!=='klieg')throw Error('Thread mode limited to Klieg');
+    target.comments=thread.map(text=>({text}));
+  }
   if(mode==='schedule')target.scheduled_at=new Date(at).toISOString();
   const post={networks:{twitter:{type:media.length?'photo':'status',text,...(media.length?{media}: {})}},accounts:[target]};
   if(mode==='auto')post.auto=true;
@@ -82,7 +87,7 @@ export class Publer {
     await this.poll(job_id);
     for(let i=0;i<5;i++){
       const rows=(await this.list(mode==='draft'?'draft':'scheduled',query)).posts.filter(p=>p.account_id===this.account.id&&p.text===text);
-      if(rows.length===1){const p=await this.get(rows[0].id);if(p.text!==text)throw new PublerError('Text mismatch',{ambiguous:true});if(mode==='draft'&&(p.state!=='draft'||p.scheduled_at))throw new PublerError('Unexpected draft state',{ambiguous:true});return p;}
+      if(rows.length===1){const p=await this.get(rows[0].id);if(p.text!==text)throw new PublerError('Text mismatch',{ambiguous:true});if(options.thread?.length){const comments=p.comments??rows[0].comments;if(!Array.isArray(comments)||comments.length!==options.thread.length||comments.some((c,i)=>c.text!==options.thread[i]))throw new PublerError('Thread replies not verified',{ambiguous:true});}if(mode==='draft'&&(p.state!=='draft'||p.scheduled_at))throw new PublerError('Unexpected draft state',{ambiguous:true});return p;}
       if(rows.length>1)throw new PublerError('Duplicate or ambiguous matches',{ambiguous:true});
       await sleep(1000);
     }

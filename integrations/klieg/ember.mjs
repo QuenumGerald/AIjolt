@@ -16,7 +16,8 @@ export function parseCsv(text){
  if(quoted)throw Error('Unclosed CSV quote');if(row.length||field){row.push(field.replace(/\r$/,''));rows.push(row);}
  return rows;
 }
-export function hydroRanking(csv,year){
+export function hydroRanking(csv,year,count=5){
+ if(!Number.isInteger(count)||count<5||count>50)throw Error('Invalid ranking length');
  if(!/^20\d\d$/.test(String(year)))throw Error('Invalid common year');
  const [header,...rows]=parseCsv(csv);const names=['Area','ISO 3 code','Year','Area type','Electricity source','Share of generation (%)'];
  const indices=names.map(n=>header.indexOf(n));if(indices.some(i=>i<0))throw Error('Unexpected Ember schema');
@@ -34,16 +35,16 @@ export function hydroRanking(csv,year){
  // Require at least 150 geographies so a partial recent year cannot masquerade as a global ranking.
  if(values.size<150||values.size<totalAreas.size*.85)throw Error('Incomplete annual dataset');
  const sorted=[...values.values()].sort((a,b)=>b.value-a.value||a.code.localeCompare(b.code));
- const ranked=sorted.slice(0,5).map((r,i)=>({...r,rank:i&&r.value===sorted[i-1].value?sorted.findIndex(x=>x.value===r.value)+1:i+1}));
+ const ranked=sorted.slice(0,count).map((r,i)=>({...r,rank:i&&r.value===sorted[i-1].value?sorted.findIndex(x=>x.value===r.value)+1:i+1}));
  const txt=`Highest hydropower share of electricity generation (${year})\n\n`+ranked.map(r=>`${r.rank}. ${r.name}: ${r.value.toFixed(2)}%`).join('\n')+`\n\nSource: Ember (${values.size} economies)\n${SOURCE}`;
- if([...txt].length>280)throw Error('Editorial shortening required');
+ if(count===5&&[...txt].length>280)throw Error('Editorial shortening required');
  return {id:createHash('sha256').update('ember:hydro:'+year+JSON.stringify(ranked)).digest('hex'),year,source:SOURCE,sourceLicense:'CC BY 4.0',observed:values.size,ranked,text:txt};
 }
 async function download(fetcher){
  const r=await fetcher(CSV_URL,{signal:AbortSignal.timeout(30000),redirect:'error'});if(!r.ok||Number(r.headers.get('content-length'))>MAX)throw Error('Ember download unavailable');
  let size=0;const chunks=[];for await(const c of r.body){size+=c.length;if(size>MAX)throw Error('Dataset exceeds limit');chunks.push(c);}return Buffer.concat(chunks).toString('utf8');
 }
-export async function makeHydroRanking({year,path,fetcher=globalThis.fetch}){return hydroRanking(path?await readFile(path,'utf8'):await download(fetcher),year);}
+export async function makeHydroRanking({year,path,count=5,fetcher=globalThis.fetch}){return hydroRanking(path?await readFile(path,'utf8'):await download(fetcher),year,count);}
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const [year,path]=process.argv.slice(2);console.log(JSON.stringify(await makeHydroRanking({year,path}),null,2));
 }

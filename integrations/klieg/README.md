@@ -51,3 +51,19 @@ node integrations/klieg/ember.mjs 2023 > /tmp/klieg-hydro.json
 Only complete country/economy annual records are used; partial 2025 coverage
 is rejected instead of presenting it as a worldwide ranking. Use the actual
 verified structured data, not the LLM's estimated list.
+
+## Long lists (default editorial format)
+
+Most Klieg posts should be extended text rankings, normally 15–30 entries.
+Use flags from verified ISO2 metadata (fallback globe) and topic emoji, English
+title, common year and consecutive ranks; no picture required. Split at row
+boundaries with part numbering and "Read more in the next post ↓" at the end of
+each intermediate post. The final post contains source attribution and link.
+Use Publer native follow-up comments (X replies), not disconnected posts.
+A top-20 hydropower example was verified in a single draft with three parts.
+The full thread is stored in the account's `comments` field, and reread to
+verify exact text and order. The publication gate is still closed.
+
+```sh
+node integrations/klieg/thread.mjs 2023
+```

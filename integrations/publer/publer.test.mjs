@@ -45,3 +45,10 @@ test('draft e2e verifies text/account and deletes exact test; live gate shuts',a
  await client.deleteTestDraft(draft.id,txt);assert.equal(deleted,true);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+test('Klieg thread sends follow-up text to same account only',()=>{
+ const p=postPayload('klieg',account,'long list part 1',{thread:['part two','part three']});
+ assert.deepEqual(p.bulk.posts[0].accounts,[{id:account.id,comments:[{text:'part two'},{text:'part three'}]}]);
+ assert.equal(p.bulk.state,'draft');
+ assert.throws(()=>postPayload('mevric',account,'text',{thread:['other text']}),/limited/);
+ assert.throws(()=>postPayload('klieg',account,'text',{thread:['x'.repeat(266)]}),/Invalid thread/);
+});
