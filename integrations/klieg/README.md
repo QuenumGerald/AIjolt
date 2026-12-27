@@ -57,7 +57,7 @@ verified structured data, not the LLM's estimated list.
 Most Klieg posts should be extended text rankings, normally 15–30 entries.
 Use flags from verified ISO2 metadata (fallback globe) and topic emoji, English
 title, common year and consecutive ranks; no picture required. Split at row
-boundaries with part numbering and "Read more in the next post ↓" at the end of
+boundaries with part numbering and "Show more" at the end of
 each intermediate post. The final post contains source attribution and link.
 Use Publer native follow-up comments (X replies), not disconnected posts.
 A top-20 hydropower example was verified in a single draft with three parts.
@@ -67,3 +67,5 @@ verify exact text and order. The publication gate is still closed.
 ```sh
 node integrations/klieg/thread.mjs 2023
 ```
+
+The continuation label matches X's English UI wording. In an ordinary thread it is plain text, not the native expandable long-post button; the succeeding entries are actual reply posts.

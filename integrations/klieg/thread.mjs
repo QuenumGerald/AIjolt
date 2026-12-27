@@ -1,6 +1,6 @@
 import {makeHydroRanking} from './ember.mjs';
 import {pathToFileURL} from 'node:url';
-export const CONTINUATION='Read more in the next post ↓';
+export const CONTINUATION='Show more';
 const MAX=265;
 export const xLength=s=>s.replace(/https?:\/\/[^\s]+/g,'x'.repeat(23)).length;
 export function flag(iso2){
