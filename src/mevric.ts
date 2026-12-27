@@ -2,6 +2,7 @@ import 'dotenv/config';
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { MevricPubler, PublerError, publerConfig } from './mevric-publer.js';
 import { assessEditorialStory, isSameNewsEvent, isHotUsAlert, materialEventUpdate } from './mevric-editorial.js';
 
 const sportsMode = process.env.MEVRIC_TOPIC === "sports";
@@ -207,6 +208,10 @@ function database() {
   // Legacy posts used ALERT for everything; NULL historical attempts count as
   // alerts for the first rolling 24h after this migration.
   if (!columns.some(column => column.name === 'post_kind')) db.exec('ALTER TABLE stories ADD COLUMN post_kind TEXT');
+  if (!columns.some(column => column.name === 'publer_job_id')) db.exec('ALTER TABLE stories ADD COLUMN publer_job_id TEXT');
+  if (!columns.some(column => column.name === 'publer_text')) db.exec('ALTER TABLE stories ADD COLUMN publer_text TEXT');
+  if (!columns.some(column => column.name === 'publer_link')) db.exec('ALTER TABLE stories ADD COLUMN publer_link TEXT');
+  db.exec('CREATE TABLE IF NOT EXISTS mevric_publer_control (key TEXT PRIMARY KEY, value INTEGER NOT NULL)');
   return db;
 }
 export async function collect(): Promise<void> {
@@ -269,7 +274,7 @@ export const MEVRIC_24H_ALERT_LIMIT = 5;
 
 export function alertCount24h(db: Database.Database, now = Date.now()): number {
   const since = new Date(now - 24 * 3600_000).toISOString();
-  return (db.prepare("SELECT COUNT(*) AS n FROM stories WHERE status IN ('queued','attempted') AND attempted_at IS NOT NULL AND julianday(attempted_at)>julianday(?) AND COALESCE(post_kind,'alert')='alert'")
+  return (db.prepare("SELECT COUNT(*) AS n FROM stories WHERE status IN ('queued','attempted','published','provider_failed') AND attempted_at IS NOT NULL AND julianday(attempted_at)>julianday(?) AND COALESCE(post_kind,'alert')='alert'")
     .get(since) as { n: number }).n;
 }
 
@@ -279,7 +284,7 @@ export function postKind(db: Database.Database, story: Story, now = Date.now()):
 
 export function publishingGate(db: Database.Database, now = Date.now(), urgent = false): { allowed: boolean; reason: string; count: number } {
   const since = new Date(now - 24 * 3600_000).toISOString();
-  const count = (db.prepare("SELECT COUNT(*) AS n FROM stories WHERE status IN ('queued','attempted') AND attempted_at IS NOT NULL AND julianday(attempted_at)>julianday(?)")
+  const count = (db.prepare("SELECT COUNT(*) AS n FROM stories WHERE status IN ('queued','attempted','published','provider_failed') AND attempted_at IS NOT NULL AND julianday(attempted_at)>julianday(?)")
     .get(since) as {n:number}).n;
   if (count >= MEVRIC_24H_POST_LIMIT) return { allowed:false, count, reason:`Mevric rolling 24h cap: ${count}/${MEVRIC_24H_POST_LIMIT} attempts` };
   if (urgent && alertCount24h(db, now) >= MEVRIC_24H_ALERT_LIMIT) {
@@ -287,7 +292,7 @@ export function publishingGate(db: Database.Database, now = Date.now(), urgent =
   }
   // Global two-minute safety gap applies to everything. Alerts may preempt
   // the ordinary cadence, but cannot produce an uncontrolled burst.
-  const last = db.prepare("SELECT attempted_at AS at FROM stories WHERE status IN ('queued','attempted') AND attempted_at IS NOT NULL ORDER BY julianday(attempted_at) DESC LIMIT 1")
+  const last = db.prepare("SELECT attempted_at AS at FROM stories WHERE status IN ('queued','attempted','published','provider_failed') AND attempted_at IS NOT NULL ORDER BY julianday(attempted_at) DESC LIMIT 1")
     .get() as { at: string } | undefined;
   if (last && now - Date.parse(last.at) < MEVRIC_URGENT_SPACING_MINUTES * 60_000) {
     return { allowed:false, count, reason:`Mevric global pacing: ${MEVRIC_URGENT_SPACING_MINUTES} minutes between X attempts` };
@@ -295,7 +300,7 @@ export function publishingGate(db: Database.Database, now = Date.now(), urgent =
   // Ordinary posts retain their own 30-minute cadence even if an urgent
   // ALERT was published in the meantime. Legacy all-ALERT posts are ignored.
   if (!urgent) {
-    const lastNews = db.prepare("SELECT attempted_at AS at FROM stories WHERE status IN ('queued','attempted') AND post_kind='news' AND attempted_at IS NOT NULL ORDER BY julianday(attempted_at) DESC LIMIT 1")
+    const lastNews = db.prepare("SELECT attempted_at AS at FROM stories WHERE status IN ('queued','attempted','published','provider_failed') AND post_kind='news' AND attempted_at IS NOT NULL ORDER BY julianday(attempted_at) DESC LIMIT 1")
       .get() as { at:string } | undefined;
     if (lastNews && now - Date.parse(lastNews.at) < MEVRIC_POST_SPACING_MINUTES * 60_000) {
       return { allowed:false, count, reason:`Mevric ordinary pacing: ${MEVRIC_POST_SPACING_MINUTES} minutes between news posts` };
@@ -309,14 +314,14 @@ const isDefiniteBufferXQuotaRejection = (message: string) =>
 
 type StoredStory = Story & { mediaUrl: string | null; mediaKind: string | null };
 /** Choose the most relevant fresh story, then suppress already-covered events. */
-export function selectEditorialStory(db: Database.Database, now = Date.now()): StoredStory | undefined {
+export function selectEditorialStory(db: Database.Database, now = Date.now(), cutoverAt = 0): StoredStory | undefined {
   // The regular feed may pick factual stories up to eight hours old when
   // necessary for 40-50/day. A hot US ALERT still requires <=90 minutes.
-  const since = new Date(now - (sportsMode ? 12 : 8) * 3600_000).toISOString();
+  const since = new Date(Math.max(cutoverAt, now - (sportsMode ? 12 : 8) * 3600_000)).toISOString();
   const sentSince = new Date(now - 24 * 3600_000).toISOString();
   const rows = db.prepare("SELECT url,title,publisher,published_at AS publishedAt,media_url AS mediaUrl,media_kind AS mediaKind FROM stories WHERE status='new' AND publisher IN ('NPR','BBC','ABC News','Fox News','CBS News','Guardian Sport','Sky Sports','Motorsport') AND published_at >= ? ORDER BY published_at DESC LIMIT 1000")
     .all(since) as StoredStory[];
-  const sent = db.prepare("SELECT url,title,publisher,published_at AS publishedAt FROM stories WHERE status IN ('queued','attempted') AND attempted_at >= ? ORDER BY attempted_at DESC LIMIT 5000")
+  const sent = db.prepare("SELECT url,title,publisher,published_at AS publishedAt FROM stories WHERE status IN ('queued','attempted','published','provider_failed') AND attempted_at >= ? ORDER BY attempted_at DESC LIMIT 5000")
     .all(sentSince) as Story[];
   const ranked = rows.filter(story => !sportsMode || !!trustedArticleUrl(story.url,story.publisher)).map(story => ({ story, assessment: sportsMode ? {eligible: !/\b(?:quiz|podcast|watch live|betting odds|predictions)\b/i.test(story.title),priority: /\b(?:wins?|won|beats?|defeats?|signs?|confirmed|record|champion|injury|final)\b/i.test(story.title) ? 120 : 80,reason:"sports"} : assessEditorialStory(story) }))
     .filter(item => item.assessment.eligible && Date.parse(item.story.publishedAt) <= now)
@@ -354,10 +359,53 @@ export async function verifyArticleHeadline(story: Story): Promise<boolean> {
   } catch { return false; }
 }
 
+function publerEnabled() {
+  const name=process.env.MEVRIC_PUBLISH_PROVIDER;
+  if (name && name !== 'publer' && name !== 'buffer') throw new Error('Unknown Mevric publish provider; refusing automation');
+  return name === 'publer';
+}
+function control(db:Database.Database,key:string):number {
+  return (db.prepare('SELECT value FROM mevric_publer_control WHERE key=?').get(key) as {value:number}|undefined)?.value ?? 0;
+}
+function setControl(db:Database.Database,key:string,value:number) {
+  db.prepare('INSERT INTO mevric_publer_control(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,value);
+}
+function holdQuota(db:Database.Database,error:unknown) {
+  if (error instanceof PublerError && error.retryAt) setControl(db,'quotaUntil',error.retryAt);
+}
+type PublerResult = Awaited<ReturnType<MevricPubler['get']>>;
+function savePublerResult(db:Database.Database,url:string,result:PublerResult) {
+  const status = result.state === 'failed' ? 'provider_failed' : result.state;
+  db.prepare("UPDATE stories SET status=?,provider_id=?,publer_link=?,error=? WHERE url=?").run(status,'publer:'+result.id,result.link ?? null,status === 'provider_failed'?'Publer reports failed; held for manual review':null,url);
+  console.log('Publer '+status+' '+result.id);
+}
+/** Bounded, read-only reconciliation; never re-submit historic or ambiguous attempts. */
+async function reconcilePubler(db:Database.Database,provider:MevricPubler) {
+  if (control(db,'reconcileAt') > Date.now()) return;
+  setControl(db,'reconcileAt',Date.now()+120_000);
+  const rows = db.prepare("SELECT url,provider_id,publer_text FROM stories WHERE publer_text IS NOT NULL AND status IN ('queued','attempted') AND attempted_at >= ? ORDER BY attempted_at DESC LIMIT 10").all(new Date(Date.now()-24*3600_000).toISOString()) as {url:string;provider_id:string|null;publer_text:string}[];
+  for (const row of rows) {
+    try {
+      const result = row.provider_id?.startsWith('publer:') ? await provider.get(row.provider_id.slice(7),row.publer_text) : await provider.findExact(row.publer_text,row.url);
+      if (result) savePublerResult(db,row.url,result);
+    } catch (error) {
+      holdQuota(db,error);
+      db.prepare('UPDATE stories SET error=? WHERE url=?').run(String(error),row.url);
+      if (error instanceof PublerError && error.retryAt) break;
+    }
+  }
+}
 export async function publish(dryRun = true): Promise<void> {
   const db = database();
   try {
-    const row = selectEditorialStory(db);
+    const config = publerEnabled() && !dryRun ? publerConfig() : undefined;
+    const provider = config ? new MevricPubler(config.keyFile) : undefined;
+    if (provider) {
+      if (control(db,'quotaUntil') > Date.now()) { console.log('Publer quota hold active'); return; }
+      await reconcilePubler(db,provider);
+      if (control(db,'quotaUntil') > Date.now()) return;
+    }
+    const row = selectEditorialStory(db,Date.now(),config?.cutoverAt);
     if (!row) { console.log('No fresh eligible news matching editorial policy'); return; }
     const kind = postKind(db, row);
     if (!dryRun) {
@@ -378,6 +426,30 @@ export async function publish(dryRun = true): Promise<void> {
     }
     if (!text) { db.prepare("UPDATE stories SET status='skipped', error='Post exceeds 280 characters' WHERE url=?").run(row.url); console.log('Skipped an overlong headline'); return; }
     if (dryRun) { console.log(media ? `${text}\n\n${media.kind}: ${media.url}` : text); return; }
+    if (provider) {
+      try {
+        await provider.health();
+        const prior = await provider.findExact(text,row.url);
+        // Existing provider record is never re-created. Treat it as a claimed story.
+        // Re-check the shared gate and claim atomically after network verification.
+        const claim = db.transaction(() => {
+          if (!publishingGate(db,Date.now(),kind === 'alert').allowed) return false;
+          return !!db.prepare("UPDATE stories SET status='attempted',attempted_at=?,post_kind=?,publer_text=? WHERE url=? AND status='new'")
+            .run(new Date().toISOString(),kind,text,row.url).changes;
+        });
+        if (!claim()) return;
+        try {
+          const result = prior ?? await provider.submit(text,row.url,id => db.prepare('UPDATE stories SET publer_job_id=? WHERE url=?').run(id,row.url));
+          savePublerResult(db,row.url,result);
+        } catch (error) {
+          // A timeout, job failure, quota error, missing record, or process crash may
+          // conceal a successful submission. Leave claim durable, do not replay.
+          db.prepare('UPDATE stories SET error=? WHERE url=?').run(String(error),row.url);
+          throw error;
+        }
+      } catch (error) { holdQuota(db,error); throw error; }
+      return;
+    }
     const token = process.env.BUFFER_ACCESS_TOKEN;
     const channel = process.env.MEVRIC_BUFFER_CHANNEL_ID;
     if (!token || !channel) throw new Error('BUFFER_ACCESS_TOKEN and MEVRIC_BUFFER_CHANNEL_ID are required');
@@ -416,7 +488,8 @@ async function main() {
   if (command === 'publish') return publish(process.env.DRY_RUN !== 'false' || process.argv.includes('--dry-run'));
   if (command !== 'start') throw new Error('Usage: mevric collect|publish|start [--dry-run]');
   // Restrict this scheduler to MevricNews. The second Buffer channel is separate.
-  if (process.env.MEVRIC_BUFFER_CHANNEL_ID !== '6aea10f0e29c69a1714d0a21') throw new Error('Unexpected Buffer channel; refusing automation');
+  if (publerEnabled()) { if(process.env.DRY_RUN === 'false') publerConfig(); }
+  else if (process.env.MEVRIC_BUFFER_CHANNEL_ID !== '6aea10f0e29c69a1714d0a21') throw new Error('Unexpected Buffer channel; refusing automation');
   let running = false;
   // Poll feeds every 10 seconds for low-latency urgent US events. Regular
   // publishing remains paced independently (30 minutes), not every cycle.
@@ -428,6 +501,8 @@ async function main() {
     // Always collect before deciding that there is nothing new. Previously,
     // the guard prevented collection forever once the existing queue emptied.
     await collect();
+    // Publer reconciliation also runs when no story or ordinary slot is available.
+    if (publerEnabled()) { await publish(process.env.DRY_RUN !== 'false'); return; }
     const db = database();
     try {
       // Rolling protection applies to this MevricNews database/channel only,
