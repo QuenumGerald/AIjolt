@@ -50,7 +50,9 @@ export async function verifyVideo(plan,dir){
  else if(!topic||d.source.url!=='https://data.worldbank.org/indicator/'+d.topic||d.title!==topic.title||d.metric!==topic.metric)throw Error('Unapproved series source');
  const st=await stat(media);if(!st.isFile()||st.size<10000||st.size>20*1024*1024)throw Error('Video file missing or invalid');return {data:d,media};
 }
-export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),externalPosts=0,live=false,maxPosts=DEFAULT_POSTS,videoQueue,videoDir,videoEnabled=false}){
+export function slotAvailable(ledger,at,spacingMinutes=150){if(!Number.isFinite(at)||!Number.isFinite(spacingMinutes)||spacingMinutes<0)throw Error('Invalid slot spacing');return !ledger.entries.some(e=>['queued','published','reserved','ambiguous'].includes(e.state)&&Math.abs(at-Date.parse(e.at))<spacingMinutes*60_000);}
+export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),externalPosts=0,live=false,maxPosts=DEFAULT_POSTS,videoQueue,videoDir,videoEnabled=false,minSpacingMinutes=0}){
+ if(minSpacingMinutes&&!slotAvailable(ledger,now+5*60_000,minSpacingMinutes))return {status:'slot_already_covered_or_too_close'};
  const plan=videoEnabled?selectMixedPlan(queue,ledger,videoQueue,{now,externalPosts,maxPosts}):makePlan(queue,ledger,{now,externalPosts,maxPosts});
  if(!plan)return {status:'no_fresh_verified_content_or_capacity'};
  if(plan.kind==='video'){
@@ -103,8 +105,9 @@ export async function providerCapacity(client,{now=Date.now()}={}){
 }
 async function load(path,fallback){try{return JSON.parse(await readFile(path,'utf8'));}catch(e){if(e.code==='ENOENT')return fallback;throw e;}}
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
- const [dir,mode='preview']=process.argv.slice(2);
- if(!dir||!['preview','live'].includes(mode))throw Error('Usage: schedule.mjs STATE_DIR [preview|live]');
+ const [dir,mode='preview',requestedAt]=process.argv.slice(2);
+ const slotTime=requestedAt?Date.parse(requestedAt):null;if(requestedAt&&(!Number.isFinite(slotTime)||slotTime<Date.now()+60_000||slotTime>Date.now()+90*60_000))throw Error('Explicit slot must be in next 90 minutes');const now=requestedAt?slotTime-5*60_000:Date.now();
+ if(!dir||!['preview','live'].includes(mode))throw Error('Usage: schedule.mjs STATE_DIR [preview|live] [ISO future slot]');
  const live=mode==='live';
  if(live&&(process.env.KLIEG_LIVE!=='approved-publer-klieg'||!process.env.KLIEG_PUBLER_KEY_FILE))throw Error('Explicit live activation required');
  await mkdir(dir,{recursive:true,mode:0o700});
@@ -119,6 +122,6 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
 
   }
   const videoEnabled=process.env.KLIEG_VIDEO_MIX==='enabled',videoDir=dir+'/videos',videoQueue=videoEnabled?await load(videoDir+'/video-queue.json',null):null;
-  console.log(JSON.stringify(await scheduleOne({client,queue,ledger,persist:data=>saveAtomic(dir+'/ledger.json',data),externalPosts,live,maxPosts:Number(process.env.KLIEG_DAILY_MAX||DEFAULT_POSTS),videoQueue,videoDir,videoEnabled})));
+  console.log(JSON.stringify(await scheduleOne({client,queue,ledger,persist:data=>saveAtomic(dir+'/ledger.json',data),externalPosts,live,maxPosts:Number(process.env.KLIEG_DAILY_MAX||DEFAULT_POSTS),videoQueue,videoDir,videoEnabled,now,minSpacingMinutes:150})));
  }finally{await rmdir(lock);}
 }
