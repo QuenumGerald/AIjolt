@@ -1,8 +1,7 @@
 import {readFile,mkdir,rmdir} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {Publer,normalizeState} from '../publer/publer.mjs';
-import {saveAtomic} from './queue.mjs';
-import {splitRanking} from './thread.mjs';
+import {saveAtomic,renderVerified} from './queue.mjs';
 import {INDICATORS} from './worldbank.mjs';
 import {topics} from './queue.mjs';
 const DAY=86400000;
@@ -27,8 +26,7 @@ export function makePlan(queue,ledger,{now=Date.now(),externalPosts=0,maxPosts=D
  // Reconstruct from the actual source record; never trust generated queue text.
  const spec=INDICATORS[planned.topic],topic=topics.find(t=>t.indicator===planned.topic),r=planned.data;
  if(!spec||!topic||r.indicator!==planned.topic||r.source!=='https://data.worldbank.org/indicator/'+planned.topic||r.ranked.length!==20||r.coverage.observed<r.coverage.eligible*.65)throw Error('Invalid evidence');
- const reconstructed=splitRanking({title:topic.title,year:r.year,ranked:r.ranked,source:r.source,
-    sourceLabel:'World Bank, '+r.coverage.observed+'/'+r.coverage.eligible+' economies. '+spec.unit,iso2ByIso3:r.iso2ByIso3,format:spec.format,valid:spec.valid});
+ const reconstructed=renderVerified(topic,r,planned.hook??'ranking');
  if(JSON.stringify(reconstructed)!==JSON.stringify(planned.posts))throw Error('Unverified queue text');
  const at=new Date(now+5*60_000).toISOString();
  return {...planned,at};
@@ -37,7 +35,7 @@ export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),ex
  const plan=makePlan(queue,ledger,{now,externalPosts,maxPosts});
  if(!plan)return {status:'no_fresh_verified_content_or_capacity'};
  if(!live)return {status:'preview',topic:plan.topic,count:plan.posts.length,at:plan.at};
- const entry={id:plan.id,topic:plan.topic,at:plan.at,count:plan.posts.length,state:'reserved'};
+ const entry={id:plan.id,topic:plan.topic,at:plan.at,count:plan.posts.length,state:'reserved',evidence:{source:plan.data.source,year:plan.data.year,indicator:plan.data.indicator,coverage:plan.data.coverage,ranked:plan.data.ranked,hook:plan.hook??'ranking',verifiedAt:plan.verifiedAt}};
  ledger.entries.push(entry);await persist(ledger);
  try{
   const post=await client.prepare(plan.posts[0],{mode:'schedule',at:plan.at,thread:plan.posts.slice(1)});

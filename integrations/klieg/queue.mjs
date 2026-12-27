@@ -23,6 +23,35 @@ const EDITORIAL=Object.freeze([
  {indicator:'SP.DYN.TFRT.IN',years:[2025,2024,2023],title:'20 economies by births per woman'},
 ]);
 export const topics=EDITORIAL;
+const QUESTIONS=Object.freeze({
+ 'NY.GDP.PCAP.PP.CD':'Which economies have the highest GDP per person after PPP adjustment?',
+ 'IT.CEL.SETS.P2':'Where are mobile subscriptions most common per 100 people?',
+ 'SP.DYN.LE00.IN':'Where is life expectancy at birth highest?',
+ 'ST.INT.ARVL':'Which destinations receive the most international tourist arrivals?',
+ 'SP.POP.TOTL':'Where do the most people live?',
+ 'IT.NET.USER.ZS':'Where do the largest shares of people use the internet?',
+ 'SP.URB.TOTL.IN.ZS':'Where do the largest shares of people live in cities?',
+ 'IT.NET.BBND.P2':'Where are fixed broadband subscriptions most common per 100 people?',
+ 'IS.AIR.PSGR':'Which economies’ registered airlines carry the most passengers?',
+ 'NE.CON.PRVT.PC.KD':'Where is household consumption per person highest?',
+ 'SL.EMP.SELF.ZS':'Where are the largest shares of workers self-employed?',
+ 'SP.POP.65UP.TO.ZS':'Where is the share of people aged 65+ highest?',
+ 'EN.POP.DNST':'Which economies have the highest population density?',
+ 'AG.LND.TOTL.K2':'Which economies have the largest land areas?',
+ 'TX.VAL.TECH.CD':'Which economies export the most high-technology goods by value?',
+ 'BX.TRF.PWKR.CD.DT':'Which economies receive the most personal remittances?',
+ 'SL.TLF.CACT.ZS':'Where is labour force participation highest among age 15+?',
+ 'SP.DYN.TFRT.IN':'Which economies have the highest births per woman?'
+});
+export function hookVariants(topic){return {ranking:topic.title,question:QUESTIONS[topic.indicator]?'Top 20: '+QUESTIONS[topic.indicator]:topic.title};}
+export function renderVerified(topic,r,hook='ranking'){
+ const hooks=hookVariants(topic),spec=INDICATORS[topic.indicator];
+ if(!Object.hasOwn(hooks,hook))throw Error('Unapproved LLM hook');
+ return splitRanking({title:hooks[hook],year:r.year,ranked:r.ranked,source:r.source,
+    sourceLabel:'World Bank: WDI ('+r.coverage.observed+'/'+r.coverage.eligible+' economies, ranked; CC BY 4.0). '+spec.unit,
+    licenseUrl:'https://creativecommons.org/licenses/by/4.0/',iso2ByIso3:r.iso2ByIso3,format:spec.format,valid:spec.valid});
+}
+
 export async function collect({rank=makeRanking,now=new Date(),excluded=[],maxTopics=25}={}){
  const candidates=[], rejected=[];
  for(const topic of EDITORIAL.filter(x=>!excluded.includes(x.indicator)).slice(0,maxTopics)){
@@ -31,8 +60,7 @@ export async function collect({rank=makeRanking,now=new Date(),excluded=[],maxTo
    const spec=INDICATORS[topic.indicator];
    // Reject top-20 boundary ties: a list limited to 20 must not hide an equal first-place group.
    if(r.ranked[0].value===r.ranked.at(-1).value)throw Error('All displayed values tie');
-   const posts=splitRanking({title:topic.title,year,ranked:r.ranked,source:r.source,
-    sourceLabel:'World Bank, '+r.coverage.observed+'/'+r.coverage.eligible+' economies. '+spec.unit,iso2ByIso3:r.iso2ByIso3,format:spec.format,valid:spec.valid});
+   const posts=renderVerified(topic,r);
    candidates.push({id:r.id,topic:topic.indicator,verifiedAt:now.toISOString(),data:r,posts});break;
   }catch(e){rejected.push({topic:topic.indicator,year,reason:e.message});}
  }
@@ -40,13 +68,14 @@ export async function collect({rank=makeRanking,now=new Date(),excluded=[],maxTo
 }
 export async function orderWithLuna(queue,{key,fetcher=globalThis.fetch}={}){
  if(!key||!queue.candidates.length)return queue;
- const response=await fetcher('https://api.gmi-serving.com/v1/chat/completions',{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify({model:'openai/gpt-6-luna',reasoning_effort:'none',max_completion_tokens:300,messages:[
- {role:'system',content:'Rank these verified editorial topics by everyday curiosity and variety. Return JSON array of provided indicator IDs only. Do not invent, amend, or repeat content.'},
- {role:'user',content:JSON.stringify(queue.candidates.map(c=>({id:c.topic,title:c.posts[0].split('\n')[0]})))}]}),signal:AbortSignal.timeout(60000),redirect:'error'});
+ const response=await fetcher('https://api.gmi-serving.com/v1/chat/completions',{method:'POST',headers:{authorization:'Bearer '+key,'content-type':'application/json'},body:JSON.stringify({model:'openai/gpt-6-luna',reasoning_effort:'none',max_completion_tokens:500,messages:[
+ {role:'system',content:'You are Klieg’s English editorial model. Rank these verified topics by everyday curiosity and select the best truthful hook from the provided options. Return JSON array of {id,hook}, using provided IDs and hook keys only. Never invent or rewrite data; never add a new factual claim.'},
+ {role:'user',content:JSON.stringify(queue.candidates.map(c=>({id:c.topic,hooks:hookVariants(topics.find(t=>t.indicator===c.topic))})))}]}),signal:AbortSignal.timeout(60000),redirect:'error'});
  if(!response.ok)throw Error('GMI HTTP '+response.status);
- const j=await response.json(), ids=JSON.parse(j.choices?.[0]?.message?.content);
- if(!Array.isArray(ids)||ids.length!==queue.candidates.length||new Set(ids).size!==ids.length||ids.some(id=>!queue.candidates.some(c=>c.topic===id)))throw Error('Invalid LLM ordering; do not generate content');
- return {...queue,candidates:ids.map(id=>queue.candidates.find(c=>c.topic===id)),editorModel:'openai/gpt-6-luna'};
+ const j=await response.json(), choices=JSON.parse(j.choices?.[0]?.message?.content);
+ if(!Array.isArray(choices)||choices.length!==queue.candidates.length||new Set(choices.map(x=>x?.id)).size!==choices.length||choices.some(x=>!x||!queue.candidates.some(c=>c.topic===x.id)||!['ranking','question'].includes(x.hook)))throw Error('Invalid LLM ordering/hook; do not generate content');
+ return {...queue,candidates:choices.map(({id,hook})=>{const c=queue.candidates.find(c=>c.topic===id),topic=topics.find(t=>t.indicator===id);return {...c,hook,posts:renderVerified(topic,c.data,hook)};}),editorModel:'openai/gpt-6-luna'};
+
 }
 export async function saveAtomic(path,data){
  const temp=path+'.'+process.pid+'.tmp';await writeFile(temp,JSON.stringify(data,null,2)+'\n',{mode:0o600});await rename(temp,path);

@@ -15,8 +15,8 @@ test('queue is data-only, rejects bad coverage on actual adapter and determinist
 test('Luna can reorder only exact candidates; no generated facts',async()=>{
  const q=await collect({rank:fakeRank,now,maxTopics:2});
  let options;
- const ordered=await orderWithLuna(q,{key:'mock',fetcher:async(url,o)=>{options=JSON.parse(o.body);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(q.candidates.map(c=>c.topic).reverse())}}]}));}});
- assert.equal(options.model,'openai/gpt-6-luna');assert.equal(options.reasoning_effort,'none');assert.equal(ordered.candidates[0],q.candidates[1]);
+ const ordered=await orderWithLuna(q,{key:'mock',fetcher:async(url,o)=>{options=JSON.parse(o.body);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(q.candidates.map(c=>({id:c.topic,hook:'question'})).reverse())}}]}));}});
+ assert.equal(options.model,'openai/gpt-6-luna');assert.equal(options.reasoning_effort,'none');assert.equal(ordered.candidates[0].id,q.candidates[1].id);assert.equal(ordered.candidates[0].hook,'question');assert.deepEqual(ordered.candidates[0].data,q.candidates[1].data);assert.match(ordered.candidates[0].posts[0],/Top 20:/);assert.ok(makePlan(ordered,{entries:[]},{now:+now}));
  await assert.rejects(orderWithLuna(q,{key:'mock',fetcher:async()=>new Response(JSON.stringify({choices:[{message:{content:'["fake"]'}}]}))}),/Invalid/);
 });
 test('preview never contacts Publer, reserve before write, ambiguity freezes retry',async()=>{
@@ -32,7 +32,7 @@ test('preview never contacts Publer, reserve before write, ambiguity freezes ret
 test('provider queued is not published, exactly one request with native replies',async()=>{
  const q=await collect({rank:fakeRank,now,maxTopics:1}),ledger={entries:[]};
  const result=await scheduleOne({client:{prepare:async(text,opts)=>{assert.equal(text,q.candidates[0].posts[0]);assert.deepEqual(opts.thread,q.candidates[0].posts.slice(1));return {state:'scheduled',id:'test'};}},queue:q,ledger,persist:async()=>{},now:+now,live:true});
- assert.equal(result.status,'queued_not_published');assert.equal(ledger.entries[0].providerId,'test');
+ assert.equal(result.status,'queued_not_published');assert.equal(ledger.entries[0].providerId,'test');assert.equal(ledger.entries[0].evidence.source,q.candidates[0].data.source);assert.equal(ledger.entries[0].evidence.ranked.length,20);
 });
 test('provider pagination counts each thread reply, validates totals and date range',async()=>{
  const {providerCapacity,ACCOUNT}=await import('./schedule.mjs');

@@ -10,7 +10,8 @@ test('long ranking split preserves every entry in order; CTA except last',()=>{
  assert.ok(posts.length>=2&&posts.length<=25);
  assert.ok(posts.every(p=>xLength(p)<=265));
  assert.ok(posts.slice(0,-1).every(p=>p.endsWith(CONTINUATION)));
- assert.ok(posts.at(-1).endsWith('https://example.com/data'));
+ assert.ok(posts[1].includes('https://example.com/data'));
+ assert.ok(!posts.at(-1).includes('https://example.com/data'));
  assert.ok(!posts.at(-1).includes(CONTINUATION));
  assert.deepEqual(posts.flatMap(p=>p.split('\n').filter(l=>/^\d+\. /.test(l)).map(l=>Number(l.split('.')[0]))),ranked.map(r=>r.rank));
 });
@@ -23,4 +24,12 @@ test('continuation appears in first screen, after at most two rows; remaining en
  assert.ok(root.length<=6);
  assert.ok(posts.every(p=>xLength(p)<=265));
  assert.equal(posts.flatMap(p=>p.split('\n').filter(l=>/^\d+\. /.test(l))).length,20);
+});
+test('credit goes only into intermediate tweet when required; no last-post source block',()=>{
+ const ranked=Array.from({length:20},(_,i)=>({rank:i+1,name:'Economy '+(i+1),code:'FRA',value:100-i}));
+ const args={title:'Top 20 verified ranks',year:2025,ranked,source:'https://example.com/data',sourceLabel:'Example attribution',licenseUrl:'https://example.com/license'};
+ const posts=splitRanking(args);
+ assert.equal(posts.filter(p=>p.includes(args.source)).length,1);assert.ok(posts[1].includes(args.licenseUrl));assert.ok(!posts.at(-1).includes(args.source));
+ const uncredited=splitRanking({...args,creditRequired:false});
+ assert.ok(uncredited.every(p=>!p.includes(args.source)&&!p.includes(args.licenseUrl)));
 });
