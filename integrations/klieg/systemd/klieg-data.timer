@@ -1,8 +1,9 @@
 [Unit]
 Description=Klieg bounded editorial scheduling
 [Timer]
-OnCalendar=*-*-* 00/3:15:00 UTC
+OnBootSec=5min
+OnUnitInactiveSec=45min
+RandomizedDelaySec=90
 Persistent=false
-RandomizedDelaySec=180
 [Install]
 WantedBy=timers.target

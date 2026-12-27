@@ -1,40 +1,37 @@
 import {readFile,mkdir,rmdir} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {Publer,normalizeState} from '../publer/publer.mjs';
-import {saveAtomic} from './queue.mjs';
-import {splitRanking} from './thread.mjs';
-import {INDICATORS} from './worldbank.mjs';
-import {topics} from './queue.mjs';
+import {saveAtomic,renderVerified,topics} from './queue.mjs';
 const DAY=86400000;
 export const ACCOUNT={id:'6b311d1f7b1e356524855766',username:'@True_Klieg'};
 const WORKSPACE='6b31168e35998a42fe2e581d';
 const RECENT=90*DAY;
 export const MAX_POSTS=100;
-export const DEFAULT_POSTS=60;
-export const MAX_THREADS=9;
-export function makePlan(queue,ledger,{now=Date.now(),externalPosts=0,maxPosts=DEFAULT_POSTS,maxThreads=MAX_THREADS}={}){
+export const DEFAULT_POSTS=96;
+export const MAX_THREADS=32;
+export function makePlan(queue,ledger,{now=Date.now(),externalPosts=0,providerCounts={},maxPosts=DEFAULT_POSTS,maxThreads=MAX_THREADS}={}){
  if(!Number.isSafeInteger(externalPosts)||externalPosts<0||!Number.isSafeInteger(maxPosts)||maxPosts<1||maxPosts>MAX_POSTS||maxThreads>MAX_THREADS)throw Error('Unsafe publication cap');
  if(queue.schema!==1||!Array.isArray(queue.candidates)||!Array.isArray(ledger.entries))throw Error('Invalid state');
  if(ledger.entries.some(e=>e.state==='reserved'||e.state==='ambiguous'))throw Error('Unresolved prior attempt; review manually before scheduling');
  const recent=ledger.entries.filter(e=>now-Date.parse(e.at)<DAY);
  if(recent.length>=maxThreads)return null;
- const used=recent.reduce((n,e)=>n+e.count,0)+externalPosts;
+ // Count each provider-confirmed thread once; unmatched reservations still count locally.
+ const used=recent.reduce((n,e)=>n+Math.max(0,e.count-(e.providerId&&Number.isSafeInteger(providerCounts[String(e.providerId)])?providerCounts[String(e.providerId)]:0)),0)+externalPosts;
  const planned=queue.candidates.find(c=>{
   const age=now-Date.parse(c.verifiedAt);
   return age>=0&&age<=DAY*7&&Array.isArray(c.posts)&&c.posts.length>=2&&c.posts.length<=25&&used+c.posts.length<=maxPosts&&!ledger.entries.some(e=>now-Date.parse(e.at)<RECENT&&(e.topic===c.topic||e.id===c.id));
  });
  if(!planned)return null;
  // Reconstruct from the actual source record; never trust generated queue text.
- const spec=INDICATORS[planned.topic],topic=topics.find(t=>t.indicator===planned.topic),r=planned.data;
- if(!spec||!topic||r.indicator!==planned.topic||r.source!=='https://data.worldbank.org/indicator/'+planned.topic||r.ranked.length!==20||r.coverage.observed<r.coverage.eligible*.65)throw Error('Invalid evidence');
- const reconstructed=splitRanking({title:topic.title,year:r.year,ranked:r.ranked,source:r.source,
-    sourceLabel:'World Bank, '+r.coverage.observed+'/'+r.coverage.eligible+' economies. '+spec.unit,iso2ByIso3:r.iso2ByIso3,format:spec.format,valid:spec.valid});
+ const topic=topics.find(t=>t.indicator===planned.topic);
+ if(!topic)throw Error('Unapproved topic');
+ const reconstructed=renderVerified(topic,planned.data);
  if(JSON.stringify(reconstructed)!==JSON.stringify(planned.posts))throw Error('Unverified queue text');
  const at=new Date(now+5*60_000).toISOString();
  return {...planned,at};
 }
-export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),externalPosts=0,live=false,maxPosts=DEFAULT_POSTS}){
- const plan=makePlan(queue,ledger,{now,externalPosts,maxPosts});
+export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),externalPosts=0,providerCounts={},live=false,maxPosts=DEFAULT_POSTS}){
+ const plan=makePlan(queue,ledger,{now,externalPosts,providerCounts,maxPosts});
  if(!plan)return {status:'no_fresh_verified_content_or_capacity'};
  if(!live)return {status:'preview',topic:plan.topic,count:plan.posts.length,at:plan.at};
  const entry={id:plan.id,topic:plan.topic,at:plan.at,count:plan.posts.length,state:'reserved'};
@@ -47,8 +44,8 @@ export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),ex
  }catch(e){entry.state='ambiguous';await persist(ledger);throw Error('Reserved attempt needs manual reconciliation; no retry: '+e.message);}
 }
 // Publer lists use 0-based pages and return total, without has_more.
-export async function providerCapacity(client,{now=Date.now()}={}){
- let count=0;
+export async function providerCapacity(client,{now=Date.now(),returnDetails=false}={}){
+ let count=0,counts={};
  for(const state of ['scheduled','published']){
   const seen=new Set();let total;
   const from=new Date(now-DAY-3600000).toISOString();
@@ -69,14 +66,14 @@ export async function providerCapacity(client,{now=Date.now()}={}){
     if(!Number.isFinite(time)||time<Date.parse(from)||time>Date.parse(to))throw Error('Provider history outside requested range');
     if(time>=now-DAY&&time<=now+DAY){
      if(!Array.isArray(p.comments))throw Error('Provider comments incomplete');
-     count+=1+p.comments.length;
+     const posts=1+p.comments.length;count+=posts;counts[String(p.id)]=Math.max(counts[String(p.id)]??0,posts);
     }
    }
    if(seen.size===total)break;
    if(seen.size>total||!result.posts.length||page===19)throw Error('Provider pagination incomplete');
   }
  }
- return count;
+ return returnDetails?{count,counts}:count;
 }
 async function load(path,fallback){try{return JSON.parse(await readFile(path,'utf8'));}catch(e){if(e.code==='ENOENT')return fallback;throw e;}}
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
@@ -89,12 +86,12 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  try{
   const queue=await load(dir+'/queue.json',null),ledger=await load(dir+'/ledger.json',{entries:[]});
   const client=live?new Publer({keyFile:process.env.KLIEG_PUBLER_KEY_FILE,channel:'klieg',account:ACCOUNT,workspace:WORKSPACE,allowKliegSchedule:true}):null;
-  let externalPosts=0;
+  let externalPosts=0,providerCounts={};
   if(live){
    await client.health();
-   externalPosts=await providerCapacity(client);
+   const capacity=await providerCapacity(client,{returnDetails:true});externalPosts=capacity.count;providerCounts=capacity.counts;
 
   }
-  console.log(JSON.stringify(await scheduleOne({client,queue,ledger,persist:data=>saveAtomic(dir+'/ledger.json',data),externalPosts,live,maxPosts:Number(process.env.KLIEG_DAILY_MAX||DEFAULT_POSTS)})));
+  console.log(JSON.stringify(await scheduleOne({client,queue,ledger,persist:data=>saveAtomic(dir+'/ledger.json',data),externalPosts,providerCounts,live,maxPosts:Number(process.env.KLIEG_DAILY_MAX||DEFAULT_POSTS)})));
  }finally{await rmdir(lock);}
 }

@@ -7,7 +7,7 @@ const fakeRank=async({indicator,year})=>({id:'id-'+indicator,indicator,year,cove
 test('queue is data-only, rejects bad coverage on actual adapter and deterministic next topic',async()=>{
  const q=await collect({rank:fakeRank,now,maxTopics:2});assert.equal(q.candidates.length,2);
  const p=makePlan(q,{entries:[]},{now:+now});assert.equal(p.id,q.candidates[0].id);
- assert.equal(makePlan(q,{entries:[]},{now:+now,externalPosts:60}),null);
+ assert.equal(makePlan(q,{entries:[]},{now:+now,externalPosts:96}),null);
  assert.equal(makePlan(q,{entries:[{topic:p.topic,id:p.id,at:now.toISOString(),count:p.posts.length,state:'queued'}]},{now:+now}).topic,q.candidates[1].topic);
  assert.equal(makePlan(q,{entries:[]},{now:+now+8*86400000}),null);
  const q2=structuredClone(q);q2.candidates[0].posts[0]+=' fake';assert.throws(()=>makePlan(q2,{entries:[]},{now:+now}),/Unverified/);
@@ -47,4 +47,11 @@ test('dated provider response total null is complete, not paginated',async()=>{
  let calls=0;
  const client={request:async(path,{params})=>{calls++;assert.equal(params.page,0);return {total:null,posts:params.state==='published'?[{id:'p',account_id:ACCOUNT.id,scheduled_at:now.toISOString(),comments:[]}]:[]};}};
  assert.equal(await providerCapacity(client,{now:+now}),1);assert.equal(calls,2);
+});
+test('96 tweet capacity counts matched provider thread only once and blocks a 97th–100th overflow',async()=>{
+ const q=await collect({rank:fakeRank,now,maxTopics:2}),next=q.candidates[1],first=q.candidates[0];
+ const ledger={entries:[{topic:first.topic,id:first.id,state:'queued',providerId:'confirmed',count:10,at:now.toISOString()}]};
+ assert.equal(makePlan(q,ledger,{now:+now,externalPosts:96-next.posts.length,providerCounts:{confirmed:10}}).id,next.id);
+ assert.equal(makePlan(q,ledger,{now:+now,externalPosts:97-next.posts.length,providerCounts:{confirmed:10}}),null);
+ assert.equal(makePlan(q,ledger,{now:+now,externalPosts:96-next.posts.length}),null);
 });

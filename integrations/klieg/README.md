@@ -115,3 +115,40 @@ Do **not** automatically re-enable old deals publication; this would resume reti
 content. Restore its timer only after explicit approval and history reconciliation.
 Existing source checkout and deals ledger remain unmodified. Keep new state, including
 reservations, across deploys. Never clear a lock until confirming no scheduler runs.
+
+## Expanded verified source catalog (feature/klieg-source-expansion)
+The queue supports three further primary sources via allowlisted adapters:
+- Eurostat JSON-stat API, EU27 scope: consumer price level indices by category,
+  annual net pay in PPS/€ for one specified modeled household, weekly usual
+  full-time work, commercial accommodation nights, passenger transport and
+  internet practices. Price indices are not retail prices or salaries after rent;
+  PPS is a standardized purchasing-power unit, not cash. Each exact query is
+  linked, and unavailable or low-quality rows fail coverage checks.
+- US Census Bureau vintage 2026 state population estimates, exact machine-readable
+  CSV; only 50 states, no regions, territories or DC.
+- NASA Exoplanet Archive PSCompPars, exact TAP query with year cutoff. Distances
+  convert parsecs to approximate light-years, orbital periods convert days to
+  hours. The catalog contains measured/calculated values from research literature;
+  names and data are reproduced only as factual ranking values.
+
+Daily scheduling defaults to 96 individual tweets (root + replies) per rolling
+24h, up to 32 lists, one per invocation, 45 minutes after the previous run stops.
+The hard cap cannot exceed 100. Provider-confirmed ID and count are reconciled
+against local reservations so a known thread is counted once; any remaining
+unmatched local tweets still count. Schedule stops on missing capacity/evidence,
+does not manufacture new subjects, and never resets an ambiguous reservation.
+One bounded Luna call per refresh orders verified topics; source rows and
+numbers remain deterministic. Topic diversity interleaves subject families.
+The catalog is finite; candidate ideas are not publishable until an allowlisted
+adapter has actually verified coverage, definitions and fact values. Thousands
+of sustainable topics require expanding source adapters and editorial catalog
+rather than lowering verification thresholds or repeating old topics.
+
+**Deployment:** use a new versioned release directory; do not overwrite running
+files or existing ledger. Run all tests, regenerate queue with ledger excluded
+topics, preview with no publishing, then point existing unit WorkingDirectory
+to new release during an approved cutover. Save the old unit and code; preserve
+state and secrets. Stop both new timers during switch, then restart timers; only
+the root-approved live service may schedule. Never replay previously queued
+posts. Reverting the release requires keeping the latest ledger and revalidating
+the new queue for compatibility with the chosen code version.
