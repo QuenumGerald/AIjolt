@@ -39,7 +39,7 @@ export function selectMixedPlan(queue,ledger,videoQueue,{now=Date.now(),external
  if(!videoQueue||videoQueue.schema!==1||!Array.isArray(videoQueue.candidates))return list;
  const recent=ledger.entries.filter(e=>now-Date.parse(e.at)<DAY),used=recent.reduce((n,e)=>n+e.count,0)+externalPosts;
  if(recent.length>=MAX_THREADS||used+1>maxPosts||recent.filter(e=>e.kind==='video').length>=maxVideos||recent.at(-1)?.kind==='video'&&list)return list;
- const video=videoQueue.candidates.find(c=>/^[a-f0-9]{64}$/.test(c.id)&&(TOPICS.some(t=>t.id===c.topic)||topics.some(t=>t.indicator===c.topic)||/^LUNA\.TABLE\.[a-f0-9]{20}$/.test(c.topic))&&now-Date.parse(c.verifiedAt)>=0&&now-Date.parse(c.verifiedAt)<=DAY*7&&!ledger.entries.some(e=>now-Date.parse(e.at)<RECENT&&(e.topic===c.topic||e.id===c.id)));
+ const video=videoQueue.candidates.find(c=>c.mode!=='reveal'&&/^[a-f0-9]{64}$/.test(c.id)&&(TOPICS.some(t=>t.id===c.topic)||topics.some(t=>t.indicator===c.topic)||/^LUNA\.TABLE\.[a-f0-9]{20}$/.test(c.topic))&&now-Date.parse(c.verifiedAt)>=0&&now-Date.parse(c.verifiedAt)<=DAY*7&&!ledger.entries.some(e=>now-Date.parse(e.at)<RECENT&&(e.topic===c.topic||e.id===c.id)));
  return video?{...video,kind:'video',at:new Date(now+5*60_000).toISOString()}:list;
 }
 export async function verifyVideo(plan,dir){

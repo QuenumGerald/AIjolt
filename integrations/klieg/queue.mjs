@@ -59,16 +59,16 @@ export function validTeaser(text){
 }
 export function renderVerified(topic,r,hook='ranking',teaser){
  const hooks=hookVariants(topic),wb=INDICATORS[topic.indicator],eu=euroSpec(topic.indicator),us=censusSpec(topic.indicator),nasa=nasaSpec(topic.indicator),spec=wb||eu||us||nasa;
- if(!spec||!r||r.indicator!==topic.indicator||!topic.years.includes(Number(r.year))||r.ranked?.length!==20||!Number.isSafeInteger(r.coverage?.observed)||!Number.isSafeInteger(r.coverage?.eligible)||r.coverage.observed>r.coverage.eligible)throw Error('Invalid evidence');
+ if(!spec||!r||r.indicator!==topic.indicator||!topic.years.includes(Number(r.year))||!(wb?[20,30].includes(r.ranked?.length):r.ranked?.length===20)||!Number.isSafeInteger(r.coverage?.observed)||!Number.isSafeInteger(r.coverage?.eligible)||r.coverage.observed>r.coverage.eligible)throw Error('Invalid evidence');
  const expected=wb?'https://data.worldbank.org/indicator/'+topic.indicator:eu?euroSource(eu,r.year):us?CENSUS_SOURCE:NASA_SOURCE;
  if(r.source!==expected)throw Error('Unapproved source');
  if(wb&&r.coverage.observed<r.coverage.eligible*.65||eu&&(r.coverage.eligible!==27||r.coverage.observed<25)||us&&(r.coverage.observed!==50||r.coverage.eligible!==50)||nasa&&r.coverage.observed<r.coverage.eligible*.85)throw Error('Invalid evidence coverage');
- if(new Set(r.ranked.map(x=>x.code)).size!==20||r.ranked.some((x,i)=>!x.code||typeof x.name!=='string'||!x.name.trim()||!Number.isFinite(x.value)||!spec.valid(x.value)||x.rank!==(i&&x.value===r.ranked[i-1].value?r.ranked.findIndex(a=>a.value===x.value)+1:i+1)))throw Error('Invalid verified ranking rows');
+ if(new Set(r.ranked.map(x=>x.code)).size!==r.ranked.length||r.ranked.some((x,i)=>!x.code||typeof x.name!=='string'||!x.name.trim()||!Number.isFinite(x.value)||!spec.valid(x.value)||x.rank!==(i&&x.value===r.ranked[i-1].value?r.ranked.findIndex(a=>a.value===x.value)+1:i+1)))throw Error('Invalid verified ranking rows');
  if(r.ranked[0].value===r.ranked.at(-1).value)throw Error('All displayed values tie');
  if(!Object.hasOwn(hooks,hook))throw Error('Unapproved LLM hook');
  if(teaser!==undefined&&!validTeaser(teaser))throw Error('Unapproved LLM teaser');
  const label=wb?'World Bank: WDI ('+r.coverage.observed+'/'+r.coverage.eligible+' economies, ranked; CC BY 4.0). '+spec.unit:eu?'Eurostat, EU27 '+r.coverage.observed+'/27, ranked. '+spec.unit:us?'US Census, 50 states, ranked. '+spec.unit:'NASA Exoplanet Archive (Caltech, under NASA Exoplanet Exploration Program), ranked. '+spec.unit;
- return splitRanking({title:hooks[hook],year:r.year,ranked:r.ranked,source:r.source,sourceLabel:label,
+ return splitRanking({title:hooks[hook].replace(/\b20\b/,String(r.ranked.length)),year:r.year,ranked:r.ranked,source:r.source,sourceLabel:label,
     licenseUrl:wb?'https://creativecommons.org/licenses/by/4.0/':undefined,iso2ByIso3:r.iso2ByIso3,format:spec.format,valid:spec.valid,direction:spec.direction,icon:nasa?'🪐':undefined,teaser});
 }
 export function diversityOrder(candidates){
@@ -96,7 +96,7 @@ export async function collect({rank=makeRanking,now=new Date(),excluded=[],histo
  for(const topic of ordered.filter(x=>!excluded.includes(x.indicator)).slice(0,maxTopics)){
   for(const year of topic.years)try{
    const adapter=euroSpec(topic.indicator)?makeEuroRanking:censusSpec(topic.indicator)?makeCensusRanking:nasaSpec(topic.indicator)?makeNasaRanking:rank;
-   const r=await adapter({indicator:topic.indicator,year,count:20});
+   const r=await adapter({indicator:topic.indicator,year,count:INDICATORS[topic.indicator]?30:20});
    const spec=INDICATORS[topic.indicator];
    // Reject top-20 boundary ties: a list limited to 20 must not hide an equal first-place group.
    if(r.ranked[0].value===r.ranked.at(-1).value)throw Error('All displayed values tie');

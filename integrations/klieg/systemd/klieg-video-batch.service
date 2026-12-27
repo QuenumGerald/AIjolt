@@ -10,7 +10,6 @@ WorkingDirectory=/opt/klieg-video-mix-a1a4aa9
 Environment=KLIEG_GMI_KEY_FILE=/etc/klieg-data/gmi.key
 Environment=KLIEG_LEDGER_PATH=/var/lib/klieg-data/ledger.json
 ExecStart=/usr/bin/node integrations/klieg/video/dataset.mjs /var/lib/klieg-data/videos batch
-ExecStartPost=/usr/bin/node integrations/klieg/video/reveal.mjs /var/lib/klieg-data
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
