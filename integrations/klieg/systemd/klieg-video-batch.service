@@ -1,0 +1,21 @@
+[Unit]
+Description=Generate up to ten source-backed Klieg videos
+After=network-online.target klieg-data-refresh.service
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=klieg
+Group=klieg
+WorkingDirectory=/opt/klieg-video-mix-a1a4aa9
+Environment=KLIEG_GMI_KEY_FILE=/etc/klieg-data/gmi.key
+Environment=KLIEG_LEDGER_PATH=/var/lib/klieg-data/ledger.json
+ExecStart=/usr/bin/node integrations/klieg/video/dataset.mjs /var/lib/klieg-data/videos batch
+ExecStartPost=/usr/bin/node integrations/klieg/video/reveal.mjs /var/lib/klieg-data
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/klieg-data
+UMask=0077
+Nice=8
+TimeoutStartSec=1800
