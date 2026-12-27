@@ -100,6 +100,8 @@ export class Publer {
     if(!r.deleted_ids?.includes(id))throw new Error('Test draft deletion not confirmed');
   }
   async insights(){return this.request('/analytics/'+this.account.id+'/post_insights');}
+  async competitors(){return this.request('/competitors/'+this.account.id);}
+  async competitorInsights(){return this.request('/analytics/'+this.account.id+'/post_insights',{params:{competitors:'true'}});}
   async bestTimes(){return this.request('/analytics/'+this.account.id+'/best_times');}
   async uploadPhoto(file,caption=''){
     const bytes=await readFile(file);if(bytes.length>5*1024*1024)throw new Error('Image exceeds X photo limit');

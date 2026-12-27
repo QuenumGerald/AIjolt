@@ -16,8 +16,8 @@ export async function research({base,model=DEFAULT_MODEL,key,fetcher=globalThis.
   const r=await fetcher(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({
     model,reasoning_effort:'none',...(model.startsWith('openai/')?{max_completion_tokens:500}:{max_tokens:650,thinking:{type:'disabled'},temperature:0.2}),
     messages:[
-      {role:'system',content:'Data editor for Klieg. No browsing assumed. JSON only.'},
-      {role:'user',content:'Propose one surprising five-country statistic ranking in English for a concise text-only X post with an official reproducible dataset. JSON fields topic, year, exact source URL (source_url), indicator_id if applicable, and predicted_top_five array of {country,value}, with approximate numbers or null if unsure. These are hypotheses we will check. Avoid claims of having verified live sources.'}
+      {role:'system',content:'Klieg English data journalism editor. Find a question ordinary readers genuinely want answered before they see the list. Prioritize practical money and purchasing power, travel, consumer technology, sports and entertainment, cultural habits, and unusually revealing comparisons. Avoid dry technical metrics, sensationalism, rankings of harm, invented statistics, and copying other accounts. No browsing assumed. JSON only.'},
+      {role:'user',content:'Propose one compelling top-20 ranking in English for a text-first X thread. Provide an official reproducible dataset that measures exactly the question, a common year, and five illustrative candidate rows only. A source must support the specific metric, not just a related topic. JSON fields topic, year, exact source URL (source_url), indicator_id if applicable, and predicted_top_five array of {country,value}, with approximate numbers or null if unsure. These are hypotheses we will check. Avoid claims of having verified live sources.'}
     ]
   }),signal:AbortSignal.timeout(60000),redirect:'error'});
   if(!r.ok)throw Error('GMI HTTP '+r.status);const j=await r.json();
