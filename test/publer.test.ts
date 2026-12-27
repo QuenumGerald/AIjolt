@@ -48,7 +48,18 @@ describe('Publer Nox safety',()=>{
     const fetcher=vi.fn(async(input:URL|RequestInfo)=>{
       const u=new URL(String(input)); if(u.pathname.endsWith('/posts'))return json({posts:[],total:0}); throw Error('timeout');
     }) as typeof fetch;
-    const {api,cleanup}=client(fetcher);try{await expect(api.schedule(text,url,dueAt)).rejects.toThrow('writes must not be retried');expect(fetcher).toHaveBeenCalledTimes(2)}finally{cleanup()}
+    const {api,cleanup}=client(fetcher);try{await expect(api.schedule(text,url,dueAt)).rejects.toThrow('writes must not be retried');expect(fetcher).toHaveBeenCalledTimes(5)}finally{cleanup()}
+  });
+  it('recovers a real accepted schedule from ambiguous async result by GET only',async()=>{
+    let writes=0, reads=0; const fetcher=vi.fn(async(input:URL|RequestInfo)=>{
+      const u=new URL(String(input));
+      if(u.pathname.endsWith('/posts/schedule')){writes++; return json({job_id:job})}
+      if(u.pathname.endsWith('/job_status/'+job))return json({status:'complete',payload:{}});
+      if(u.pathname.endsWith('/posts/'+id))return json(post);
+      if(u.pathname.endsWith('/posts'))return json({posts:reads++?[post]:[],total:reads>1?1:0});
+      throw Error('unexpected path');
+    }) as typeof fetch;
+    const {api,cleanup}=client(fetcher);try{expect(await api.schedule(text,url,dueAt)).toEqual(post);expect(writes).toBe(1)}finally{cleanup()}
   });
   it('duplicate URL conflict fails closed before scheduling',async()=>{
     const fetcher=vi.fn(async(input:URL|RequestInfo)=>{

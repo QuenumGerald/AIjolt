@@ -40,7 +40,7 @@ async function reconcilePubler() {
         if (state === 'queued') db.prepare("UPDATE publications SET provider_id=?,error=NULL WHERE id=? AND status='queued'").run(PUBLER_PREFIX+post.id,row.id);
         summary.queued++;
       }
-    } catch { summary.queued++; logger.warn('Publer reconciliation deferred; existing records retained'); break; }
+    } catch (error) { summary.queued++; logger.warn('Publer reconciliation deferred; existing records retained: '+(error instanceof Error ? error.message : 'unknown')); break; }
   }
   return summary;
 }
@@ -326,8 +326,8 @@ export async function publish(dryRunFlag = false) {
         db.prepare("UPDATE publications SET provider_id=?,error=NULL WHERE job_id=? AND network='x' AND provider_id=?").run(PUBLER_PREFIX+post.id,row.id,'publer:pending:'+row.id);
         latestPublerDue = Date.parse(dueAt);
         logger.info('Publer verified Nox scheduled job '+row.id+' for '+dueAt);
-      } catch {
-        logger.error('Publer write not confirmed for Nox job '+row.id+'; held for reconciliation, no retry');
+      } catch (error) {
+        logger.error('Publer write not confirmed for Nox job '+row.id+'; held for reconciliation, no retry: '+(error instanceof Error ? error.message : 'unknown'));
         return;
       }
       continue;

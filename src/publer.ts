@@ -57,7 +57,7 @@ export class PublerClient {
       this.blockedUntil = Date.now() + Math.max(120, retry) * 1000;
     }
     if (!response.ok) throw new Error('Publer HTTP ' + response.status);
-    return response.json() as Promise<T>;
+    try { return await response.json() as T; } catch { throw new Error('Publer invalid JSON response'); }
   }
   async health() {
     const accounts = await this.request<Account[]>('/accounts');
@@ -111,25 +111,40 @@ export class PublerClient {
     return p;
   }
   async schedule(text: string, url: string, dueAt: string) {
-    // caller must reserve DB identity before this method; no automatic write retry.
-    if (await this.findExact(text, url)) throw new Error('Duplicate Publer URL; refusing new post');
+    // Caller reserves DB identity before this method. Do not retry external writes.
+    if (await this.findExact(text, url)) throw new Error('Publer preflight duplicate URL; refusing new post');
     const payload = schedulePayload(this.settings.account, text, url, dueAt);
-    const job = await this.request<{job_id:string}>('/posts/schedule', 'POST', payload);
-    if (!ID.test(job.job_id)) throw new Error('Unconfirmed Publer job ID');
-    for (let i=0; i<10; i++) {
-      const status = await this.request<{status:string;payload?:{failures?:Record<string, unknown>}}>('/job_status/' + job.job_id);
-      if (status.status === 'complete') {
-        if (!status.payload?.failures || Object.keys(status.payload.failures).length) throw new Error('Publer job not confirmed or rejected');
-        for (let j=0; j<3; j++) {
-          const p = await this.findExact(text,url,dueAt);
-          if (p && normalizePublerState(p) === 'queued') return p;
-          await this.sleep(1500);
+    let signal = 'POST response unconfirmed';
+    try {
+      const job = await this.request<{job_id:string}>('/posts/schedule', 'POST', payload);
+      if (!ID.test(job.job_id)) throw new Error('Invalid Publer job ID');
+      signal = 'job poll timed out';
+      for (let i=0; i<10; i++) {
+        const status = await this.request<{status:string;payload?:{failures?:Record<string, unknown>}}>('/job_status/' + job.job_id);
+        if (status.status === 'complete') {
+          signal = status.payload?.failures && !Object.keys(status.payload.failures).length ? 'job complete' : 'job complete without clean failure payload';
+          break;
         }
-        throw new Error('Publer schedule not verified');
+        if (['failed','interrupted'].includes(status.status)) { signal = 'job reported failed/interrupted'; break; }
+        await this.sleep(1000);
       }
-      if (['failed','interrupted'].includes(status.status)) throw new Error('Publer job failed; hold for review');
-      await this.sleep(1000);
+    } catch (error) {
+      // No response body or token ever reaches logs; reasons are local/HTTP classifications.
+      signal = error instanceof Error ? error.message : 'unconfirmed write';
     }
-    throw new Error('Publer job poll timed out; hold for review');
+    // A real, unique, exact account/text/URL/time record is stronger evidence than
+    // transient async job response. Even an ambiguous POST can be recovered by
+    // GET alone. Never issue another POST for this reservation.
+    for (let j=0; j<3; j++) {
+      try {
+        const p = await this.findExact(text,url,dueAt);
+        if (p && (normalizePublerState(p) === 'queued' || normalizePublerState(p) === 'published')) return p;
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'unconfirmed read';
+        throw new Error('Publer write held (' + signal + '); verification: ' + reason);
+      }
+      await this.sleep(1500);
+    }
+    throw new Error('Publer write held (' + signal + '); exact record unavailable, no retry');
   }
 }
