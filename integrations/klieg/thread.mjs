@@ -16,7 +16,7 @@ export function splitRanking({title,year,ranked,source,sourceLabel,iso2ByIso3={}
   if(typeof r.name!=='string'||!Number.isFinite(r.value)||!valid(r.value)||!Number.isInteger(r.rank))throw Error('Invalid row');
   if(i>0&&(direction==='asc'?r.value<ranked[i-1].value:r.value>ranked[i-1].value))throw Error('Ranking out of order');
   return `${r.rank}. ${icon||flag(iso2ByIso3[r.code])} ${r.name}: ${format(r.value)}`;
- });
+ }).reverse(); // reveal the best rank only in the final reply
  const credit=creditRequired?[sourceLabel,source,...(licenseUrl?[licenseUrl]:[])]:[];
  const root=[];
  for(const row of rows.slice(0,ROOT_ROWS)){

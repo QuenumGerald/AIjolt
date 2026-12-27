@@ -13,7 +13,7 @@ test('long ranking split preserves every entry in order; CTA except last',()=>{
  assert.ok(posts[1].includes('https://example.com/data'));
  assert.ok(!posts.at(-1).includes('https://example.com/data'));
  assert.ok(!posts.at(-1).includes(CONTINUATION));
- assert.deepEqual(posts.flatMap(p=>p.split('\n').filter(l=>/^\d+\. /.test(l)).map(l=>Number(l.split('.')[0]))),ranked.map(r=>r.rank));
+ assert.deepEqual(posts.flatMap(p=>p.split('\n').filter(l=>/^\d+\. /.test(l)).map(l=>Number(l.split('.')[0]))),ranked.map(r=>r.rank).reverse());
 });
 test('continuation appears in first screen, after at most two rows; remaining entries preserved',()=>{
  const ranked=Array.from({length:20},(_,i)=>({rank:i+1,name:'Economy '+(i+1),code:'FRA',value:100-i}));
@@ -33,3 +33,5 @@ test('credit goes only into intermediate tweet when required; no last-post sourc
  const uncredited=splitRanking({...args,creditRequired:false});
  assert.ok(uncredited.every(p=>!p.includes(args.source)&&!p.includes(args.licenseUrl)));
 });
+
+test('30-entry countdown ends with rank one',()=>{const ranked=Array.from({length:30},(_,i)=>({rank:i+1,name:'Country '+(i+1),code:'FRA',value:100-i}));const posts=splitRanking({title:'Which countries lead?',year:2025,ranked,source:'https://example.com/data',sourceLabel:'Official source'});const rows=posts.flatMap(p=>p.split('\n').filter(l=>/^\d+\. /.test(l)));assert.equal(rows.length,30);assert.ok(rows[0].startsWith('30.'));assert.ok(rows.at(-1).startsWith('1.'));assert.ok(!posts[0].split('\n').some(x=>/^1\. /.test(x)));});
