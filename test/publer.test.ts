@@ -28,9 +28,15 @@ describe('Publer Nox safety',()=>{
     expect(normalizePublerState({...post,state:'published',post_link:'https://x.com/2084005084157911040/status/123'})).toBe('published');
     expect(normalizePublerState({...post,scheduled_at:'2020-01-01'})).toBe('queued');
   });
-  it('count rolling budget and future queue with cap 72',()=>{
-    expect(rollingRoom(Array.from({length:71},()=>post),Date.now(),100)).toBe(1);
-    expect(rollingRoom([{...post,state:'published',scheduled_at:'2020-01-01',post_link:'https://x.com/Nox_alkimo/status/123'}],Date.now(),100)).toBe(72);
+  it('counts distinct actual remote records and unconfirmed local claims with cap 96',()=>{
+    const remote = Array.from({length:95},(_,i)=>({...post,id:String(i)}));
+    expect(rollingRoom(remote,Date.now(),100)).toBe(1);
+    expect(rollingRoom(remote,Date.now(),100,['publer:0'])).toBe(1);
+    expect(rollingRoom(remote,Date.now(),100,['publer:pending:9'])).toBe(0);
+    expect(rollingRoom(remote,Date.now(),100,['buffer:old'])).toBe(0);
+    expect(rollingRoom(remote,Date.now(),100,[null])).toBe(0);
+    expect(rollingRoom([{...post,state:'published',scheduled_at:'2020-01-01',post_link:'https://x.com/Nox_alkimo/status/123'}],Date.now(),100)).toBe(96);
+    expect(rollingRoom([{...post,scheduled_at:'2020-01-01'}],Date.now(),100)).toBe(95);
   });
   it('schedule requires completed job plus exact verified Publer record',async()=>{
     let writes=0, calls=0;

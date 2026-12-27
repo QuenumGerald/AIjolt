@@ -17,9 +17,14 @@ let lastBufferSyncAt = 0;
 const publerEnabled = config.xProvider === 'publer';
 const publer = publerEnabled ? new PublerClient(config.publer) : null;
 function xEnabled() { return publerEnabled || Boolean(config.buffer.x); }
+function publerCap(): number {
+  return Math.min(config.publer.maxPostsPer24h, config.daily.x || 96, config.daily.xTotal || 96);
+}
+function localPublerClaims(): (string | null)[] {
+  return (db.prepare("SELECT provider_id FROM publications WHERE network='x' AND (status='queued' OR (status='published' AND (julianday(created_at)>=julianday('now','-24 hours') OR julianday(due_at)>=julianday('now','-24 hours'))))").all() as {provider_id:string|null}[]).map(row=>row.provider_id);
+}
 function publerRoomFromDb(): number {
-  const count = (db.prepare("SELECT count(*) n FROM publications WHERE network='x' AND status IN ('published','queued') AND (julianday(created_at)>=julianday('now','-24 hours') OR julianday(due_at)>=julianday('now','-24 hours'))").get() as {n:number}).n;
-  return Math.max(0, Math.min(72, config.daily.x || 72, config.daily.xTotal || 72) - count);
+  return Math.max(0,publerCap()-localPublerClaims().length);
 }
 function unresolvedPublerWrites(): number {
   return (db.prepare("SELECT count(*) n FROM publications WHERE network='x' AND status='queued' AND provider_id LIKE 'publer:pending:%'").get() as {n:number}).n;
@@ -248,8 +253,7 @@ export async function publish(dryRunFlag = false) {
     if (unresolvedPublerWrites()) { logger.warn('Unconfirmed Publer write remains; pausing Nox new posts until reconciled'); return; }
     await publer.health();
     const remotePosts = await publer.recentPosts();
-    const recentBuffer = (db.prepare("SELECT count(*) n FROM publications WHERE network='x' AND status IN ('published','queued') AND (provider_id IS NULL OR provider_id NOT LIKE 'publer:%') AND (julianday(created_at)>=julianday('now','-24 hours') OR julianday(due_at)>=julianday('now','-24 hours'))").get() as {n:number}).n;
-    publerRoom = Math.min(publerRoom, Math.max(0, rollingRoom(remotePosts, Date.now(), config.daily.x || 72) - recentBuffer));
+    publerRoom = Math.min(publerRoom, rollingRoom(remotePosts, Date.now(), publerCap(), localPublerClaims()));
     const localDue = (db.prepare("SELECT MAX(julianday(due_at)) n FROM publications WHERE network='x' AND status='queued'").get() as {n:number|null}).n;
     const remoteDue = remotePosts.filter(p=>normalizePublerState(p)==='queued').map(p=>Date.parse(p.scheduled_at ?? '')).filter(Number.isFinite);
     latestPublerDue = Math.max(0, ...remoteDue, localDue ? (localDue-2440587.5)*86400000 : 0) || null;
@@ -317,8 +321,8 @@ export async function publish(dryRunFlag = false) {
     if (network === 'x' && publer) {
       // Only a new unique job is eligible; reserve atomically BEFORE the external write.
       validatePostText(text, job.url);
-      const dueAt = nextCustomDueAt(Date.now(), latestPublerDue, Math.max(20, config.postSpacingMinutes), Math.max(2, config.postLeadMinutes));
-      if (Date.parse(dueAt) > Date.now() + 60 * 60_000) { logger.warn('Publer queue horizon exceeds one hour; no stale backlog scheduled'); return; }
+      const dueAt = nextCustomDueAt(Date.now(), latestPublerDue, config.publer.spacingMinutes, Math.max(2, config.postLeadMinutes));
+      if (Date.parse(dueAt) > Date.now() + config.publer.horizonMinutes * 60_000) { logger.warn('Publer queue horizon reached; no stale backlog scheduled'); return; }
       const result = db.prepare("INSERT INTO publications(job_id,network,status,text,provider_id,error,created_at,due_at) VALUES(?,'x','queued',?,?,'Publer write unconfirmed; never retry automatically',?,?) ON CONFLICT(job_id,network) DO NOTHING").run(row.id,text,'publer:pending:'+row.id,new Date().toISOString(),dueAt);
       if (!result.changes) continue;
       try {

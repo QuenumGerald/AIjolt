@@ -95,7 +95,12 @@ export const config = {
   discovery: { foorilla: (process.env.FOORILLA_ENABLED ?? 'true').toLowerCase() !== 'false', pages: integer('FOORILLA_PAGES', 8), topics: list('FOORILLA_TOPICS').length ? list('FOORILLA_TOPICS') : ['101'], baseUrl: process.env.FOORILLA_BASE_URL ?? 'https://foorilla.com' },
   allowedCountries: new Set(list('ALLOWED_COUNTRIES').length ? list('ALLOWED_COUNTRIES') : defaultCountries),
   xProvider: process.env.X_PUBLISH_PROVIDER ?? 'buffer',
-  publer: { keyFile: process.env.PUBLER_KEY_FILE ?? '', workspace: process.env.PUBLER_WORKSPACE_ID ?? '', account: process.env.PUBLER_NOX_ACCOUNT_ID ?? '' },
+  publer: {
+    keyFile: process.env.PUBLER_KEY_FILE ?? '', workspace: process.env.PUBLER_WORKSPACE_ID ?? '', account: process.env.PUBLER_NOX_ACCOUNT_ID ?? '',
+    maxPostsPer24h: Math.max(1, Math.min(96, Math.floor(integer('PUBLER_MAX_POSTS_PER_24H', 96)))),
+    spacingMinutes: Math.max(15, integer('PUBLER_POST_SPACING_MINUTES', 15)),
+    horizonMinutes: Math.max(15, Math.min(60, integer('PUBLER_QUEUE_HORIZON_MINUTES', 30))),
+  },
   buffer: { token: process.env.BUFFER_ACCESS_TOKEN, x: process.env.BUFFER_X_CHANNEL_ID, linkedin: process.env.BUFFER_LINKEDIN_CHANNEL_ID },
   deepseek: { apiKey: process.env.DEEPSEEK_API_KEY, model: process.env.DEEPSEEK_MODEL ?? 'deepseek-chat' },
   news: {

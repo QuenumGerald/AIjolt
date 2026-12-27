@@ -26,15 +26,18 @@ export function schedulePayload(account: string, text: string, url: string, dueA
   if (!ID.test(account) || !Number.isFinite(Date.parse(dueAt)) || Date.parse(dueAt) < now + 60_000) throw new Error('Invalid account or future scheduled time');
   return { bulk: { state: 'scheduled', posts: [{ networks: {twitter: {type: 'status', text}}, accounts: [{id: account, scheduled_at: dueAt}]}] } };
 }
-export function rollingRoom(posts: Post[], now: number, cap: number): number {
+export function rollingRoom(posts: Post[], now: number, cap: number, localClaims: readonly (string | null)[] = []): number {
   const cutoff = now - 86_400_000;
-  const count = posts.filter(p => {
+  const counted = new Set(posts.filter(p => {
     const state = normalizePublerState(p);
     if (state === 'failed') return false;
     const date = Date.parse(p.published_at ?? p.scheduled_at ?? '');
-    return !Number.isFinite(date) || date >= cutoff;
-  }).length;
-  return Math.max(0, Math.min(72, cap) - count);
+    return !Number.isFinite(date) || date >= cutoff || state === 'queued';
+  }).map(p => String(p.id)));
+  // A local claim absent remotely may be an unconfirmed accepted write, old
+  // Buffer claim, or missing provider record. Count it conservatively.
+  const unconfirmed = localClaims.filter(id => !id?.startsWith(PUBLER_PREFIX) || !counted.has(id.slice(PUBLER_PREFIX.length))).length;
+  return Math.max(0, Math.min(96, Math.floor(cap)) - counted.size - unconfirmed);
 }
 export class PublerClient {
   private blockedUntil = 0;
