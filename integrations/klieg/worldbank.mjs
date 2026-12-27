@@ -2,6 +2,7 @@ import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 const BASE='https://api.worldbank.org/v2';
 export const INDICATORS=Object.freeze({
+ 'EN.MAM.THRD.NO':{title:'Threatened mammal species',unit:'number of species occurring in each economy',format:n=>String(n),valid:n=>Number.isSafeInteger(n)&&n>=0},
  'SP.POP.TOTL':{title:'Most populous economies',unit:'people',format:n=>(n/1e6).toFixed(1)+'M',valid:n=>Number.isSafeInteger(n)&&n>=0},
  'IT.NET.USER.ZS':{title:'Highest internet use',unit:'% of population',format:n=>n.toFixed(1)+'%',valid:n=>n>=0&&n<=100},
  'EG.ELC.RNEW.ZS':{title:'Largest renewable electricity share',unit:'% of total electricity output',format:n=>n.toFixed(1)+'%',valid:n=>n>=0&&n<=100}
