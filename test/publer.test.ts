@@ -1,0 +1,66 @@
+import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PublerClient, normalizePublerState, rollingRoom, schedulePayload, type Post } from '../src/publer.js';
+const account='a'.repeat(24), workspace='b'.repeat(24), id='c'.repeat(24), job='d'.repeat(24);
+const url='https://jobs.example.com/1', text='Employer hiring. Apply: '+url;
+const dueAt=new Date(Date.now()+300000).toISOString();
+const post:Post={id, account_id:account, text, state:'scheduled', scheduled_at:dueAt};
+const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json'}});
+function client(fetcher:typeof fetch){
+  const dir=mkdtempSync(join(tmpdir(),'nox-publer-')); const keyFile=join(dir,'key');
+  writeFileSync(keyFile,'a'.repeat(48),{mode:0o600});
+  return {api:new PublerClient({keyFile,account,workspace},fetcher,async()=>{}),cleanup:()=>rmSync(dir,{recursive:true})};
+}
+describe('Publer Nox safety',()=>{
+  it('one target, exact URL/text, explicit scheduled mode',()=>{
+    const result=schedulePayload(account,text,url,dueAt);
+    expect(result.bulk.posts).toHaveLength(1);
+    expect(result.bulk.posts[0]).toEqual({networks:{twitter:{type:'status',text}},accounts:[{id:account,scheduled_at:dueAt}]});
+    expect(()=>schedulePayload(account,text+' '+url,url,dueAt)).toThrow();
+    expect(()=>schedulePayload(account,text,url,'2020-01-01')).toThrow();
+  });
+  it('published requires an actual link to the correct X account',()=>{
+    expect(normalizePublerState({...post,state:'published'})).toBe('unknown');
+    expect(normalizePublerState({...post,state:'published',post_link:'https://x.com/other/status/123'})).toBe('unknown');
+    expect(normalizePublerState({...post,state:'published',post_link:'https://x.com/Nox_alkimo/status/123'})).toBe('published');
+    expect(normalizePublerState({...post,scheduled_at:'2020-01-01'})).toBe('queued');
+  });
+  it('count rolling budget and future queue with cap 72',()=>{
+    expect(rollingRoom(Array.from({length:71},()=>post),Date.now(),100)).toBe(1);
+    expect(rollingRoom([{...post,state:'published',scheduled_at:'2020-01-01',post_link:'https://x.com/Nox_alkimo/status/123'}],Date.now(),100)).toBe(72);
+  });
+  it('schedule requires completed job plus exact verified Publer record',async()=>{
+    let writes=0, calls=0;
+    const fetcher=vi.fn(async (input:URL|RequestInfo, init?:RequestInit)=>{
+      const u=new URL(String(input));
+      if (u.pathname.endsWith('/posts/schedule')) { writes++;expect(JSON.parse(init?.body as string)).toEqual(schedulePayload(account,text,url,dueAt));return json({job_id:job}); }
+      if(u.pathname.endsWith('/job_status/'+job))return json({status:'complete',payload:{failures:{}}});
+      if(u.pathname.endsWith('/posts/'+id))return json(post);
+      if(u.pathname.endsWith('/posts'))return json({posts:calls++?[post]:[],total:calls>1?1:0});
+      throw Error('unexpected path');
+    }) as typeof fetch;
+    const {api,cleanup}=client(fetcher);try{expect(await api.schedule(text,url,dueAt)).toEqual(post);expect(writes).toBe(1)}finally{cleanup()}
+  });
+  it('ambiguous writes do not retry',async()=>{
+    const fetcher=vi.fn(async(input:URL|RequestInfo)=>{
+      const u=new URL(String(input)); if(u.pathname.endsWith('/posts'))return json({posts:[],total:0}); throw Error('timeout');
+    }) as typeof fetch;
+    const {api,cleanup}=client(fetcher);try{await expect(api.schedule(text,url,dueAt)).rejects.toThrow('writes must not be retried');expect(fetcher).toHaveBeenCalledTimes(2)}finally{cleanup()}
+  });
+  it('duplicate URL conflict fails closed before scheduling',async()=>{
+    const fetcher=vi.fn(async(input:URL|RequestInfo)=>{
+      const u=new URL(String(input));return u.pathname.endsWith('/posts')?json({posts:[post],total:1}):json({...post,text:'Changed '+url});
+    }) as typeof fetch;
+    const {api,cleanup}=client(fetcher);try{await expect(api.schedule(text,url,dueAt)).rejects.toThrow('URL conflict');expect(fetcher).toHaveBeenCalledTimes(2)}finally{cleanup()}
+  });
+  it('API missing post cannot confirm publication',async()=>{
+    const {api,cleanup}=client(vi.fn(async()=>json({},422)) as typeof fetch);
+    try{await expect(api.get(id)).rejects.toThrow('422')}finally{cleanup()}
+  });
+  it('pagination refuses to silently omit posts',async()=>{
+    let n=0; const {api,cleanup}=client(vi.fn(async()=>json({posts:n++?[]:[post],total:2})) as typeof fetch);
+    try{await expect(api.list('scheduled')).rejects.toThrow('pagination incomplete')}finally{cleanup()}
+  });
+});

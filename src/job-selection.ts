@@ -18,13 +18,15 @@ export function diversifyJobCandidates<T extends { company: string; score: numbe
 import type Database from 'better-sqlite3';
 
 // Give every company a turn before filling additional slots from large boards.
-export function selectJobCandidates<T>(db: Database.Database, limit: number): T[] {
+export function selectJobCandidates<T>(db: Database.Database, limit: number, freshOnly = false): T[] {
   return db.prepare(`WITH ranked AS (
     SELECT j.*, ROW_NUMBER() OVER (
       PARTITION BY lower(trim(j.company)) ORDER BY j.score DESC, j.id ASC
     ) AS company_rank
-    FROM jobs j WHERE j.status='active' AND NOT EXISTS (
-      SELECT 1 FROM publications p WHERE p.job_id=j.id AND p.status IN ('published','queued','skipped')
+    FROM jobs j WHERE j.status='active'
+      ${freshOnly ? "AND julianday(j.last_seen_at) >= julianday('now','-24 hours') AND julianday(j.first_seen_at) >= julianday('now','-7 days') AND (j.posted_at IS NULL OR julianday(j.posted_at) >= julianday('now','-14 days'))" : ''}
+      AND NOT EXISTS (
+      SELECT 1 FROM publications p WHERE p.job_id=j.id AND ${freshOnly ? '1=1' : "p.status IN ('published','queued','skipped')"}
     )
   ) SELECT * FROM ranked ORDER BY company_rank ASC, score DESC, id ASC LIMIT ?`).all(limit) as T[];
 }

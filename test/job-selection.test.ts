@@ -56,3 +56,9 @@ describe('company-balanced candidate pool', () => {
     } finally { db.close(); }
   });
 });
+it('Publer migration selects recently collected, previously untouched jobs only', () => {
+  const db = new Database(':memory:');
+  db.exec("CREATE TABLE jobs(id INTEGER PRIMARY KEY,company TEXT,score REAL,status TEXT,last_seen_at TEXT,first_seen_at TEXT,posted_at TEXT); CREATE TABLE publications(job_id INTEGER,status TEXT);");
+  db.exec("INSERT INTO jobs VALUES (1,'Recent',99,'active',datetime('now'),datetime('now'),NULL),(2,'Stale',100,'active',datetime('now','-2 days'),datetime('now'),NULL),(3,'Old',100,'active',datetime('now'),datetime('now','-10 days'),NULL),(4,'Unknown Buffer outcome',100,'active',datetime('now'),datetime('now'),NULL); INSERT INTO publications VALUES(4,'failed')");
+  expect(selectJobCandidates<{id:number}>(db,100,true).map(x=>x.id)).toEqual([1]); db.close();
+});
