@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import type { BoardConfig, Source } from './types.js';
 import { clampJobsPerCycle } from './throttle.js';
+import { employerBoards, mergeEmployerBoards } from './employer-registry.js';
+import { expandedGreenhouseEmployers, verifiedLeverEmployers, verifiedAshbyEmployers } from './verified-employers.js';
 
 const integer = (name: string, fallback: number) => {
   const value = Number(process.env[name] ?? fallback);
@@ -57,18 +59,7 @@ export const verifiedGreenhouseEmployers = [
 ] as const;
 
 function greenhouseBoards(): BoardConfig[] {
-  const configured = boards('GREENHOUSE_BOARDS', 'greenhouse');
-  const additions = verifiedGreenhouseEmployers.map(entry => {
-    const [id, company] = entry.split('|');
-    return { source: 'greenhouse' as const, id, company };
-  });
-  const seen = new Set<string>();
-  return [...configured, ...additions].filter(board => {
-    const key = board.id.toLowerCase();
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  return mergeEmployerBoards(boards('GREENHOUSE_BOARDS', 'greenhouse'), employerBoards([...verifiedGreenhouseEmployers, ...expandedGreenhouseEmployers], 'greenhouse'));
 }
 
 export const config = {
@@ -89,8 +80,8 @@ export const config = {
   postLeadMinutes: integer('BUFFER_POST_LEAD_MINUTES', 5),
   boards: {
     greenhouse: greenhouseBoards(),
-    lever: boards('LEVER_SITES', 'lever'),
-    ashby: boards('ASHBY_BOARDS', 'ashby'),
+    lever: mergeEmployerBoards(boards('LEVER_SITES', 'lever'), employerBoards(verifiedLeverEmployers, 'lever')),
+    ashby: mergeEmployerBoards(boards('ASHBY_BOARDS', 'ashby'), employerBoards(verifiedAshbyEmployers, 'ashby')),
   },
   discovery: { foorilla: (process.env.FOORILLA_ENABLED ?? 'true').toLowerCase() !== 'false', pages: integer('FOORILLA_PAGES', 8), topics: list('FOORILLA_TOPICS').length ? list('FOORILLA_TOPICS') : ['101'], baseUrl: process.env.FOORILLA_BASE_URL ?? 'https://foorilla.com' },
   allowedCountries: new Set(list('ALLOWED_COUNTRIES').length ? list('ALLOWED_COUNTRIES') : defaultCountries),

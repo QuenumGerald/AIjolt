@@ -19,7 +19,9 @@
     "site:dev": "npm run dev --prefix site",
     "site:build": "npm run build --prefix site",
     "doctor": "tsx src/cli.ts doctor",
-    "start": "tsx src/cli.ts start"
+    "start": "tsx src/cli.ts start",
+    "boards:validate": "tsx scripts/validate-employers.ts",
+    "boards:discover": "tsx scripts/discover-employers.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",
