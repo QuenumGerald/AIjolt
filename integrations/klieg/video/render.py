@@ -16,7 +16,7 @@ PAPER='#faf8f3'; INK='#242b33'; MUTED='#626970'; LINE='#dad6cf'; RED='#ad3e38';O
 W,H=720,840;fps=60;duration=36;frames=fps*duration
 F='/usr/share/fonts/truetype/freefont/FreeSans.ttf';B='/usr/share/fonts/truetype/freefont/FreeSansBold.ttf';SB='/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf';E='/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
 @lru_cache(maxsize=100)
-def font(s,b=False,serif=False):return ImageFont.truetype(SB if serif else B if b else F,s)
+def font(s,b=False,serif=False):return ImageFont.truetype(SB if serif else B if b else F,s,layout_engine=ImageFont.Layout.BASIC)
 flags={}
 for c in set(c for y in years for c in rank[y][:12]):
  iso=entities[c].get('iso2','');
@@ -34,9 +34,11 @@ def fmt(v):
  if v>=1e6:return f'{prefix}{v/1e6:.1f}m'
  if v>=1000:return f'{prefix}{v:,.0f}'
  return f'{prefix}{v:.1f}' if form=='decimal' else f'{prefix}{v:.0f}'
-def fit(draw,text,size,width,serif=False,bold=True,minimum=12):
- while size>minimum and draw.textlength(text,font=font(size,bold,serif))>width:size-=1
+@lru_cache(maxsize=16384)
+def fit_text(text,size,width,serif=False,bold=True,minimum=12):
+ while size>minimum and font(size,bold,serif).getlength(text)>width:size-=1
  return font(size,bold,serif)
+def fit(draw,text,size,width,serif=False,bold=True,minimum=12):return fit_text(text,size,width,serif,bold,minimum)
 base=Image.new('RGB',(W,H),PAPER);d=ImageDraw.Draw(base)
 title=data['title'];d.text((30,23),title,font=fit(d,title,33,660,True),fill=INK)
 sub=f"{data['metric']}, {start}" if reveal else f"{data['metric']}, {start}–{end}";d.text((31,72),sub,font=fit(d,sub,18,660,bold=False),fill=MUTED)
