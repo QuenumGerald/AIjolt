@@ -59,6 +59,8 @@ describe('Mevric Publer adapter',()=>{
     expect(()=>normalizePostState(post('published'))).toThrow('Unverified');
     expect(()=>normalizePostState(post('published','https://x.com/Other/status/123'))).toThrow('Unverified');
     expect(normalizePostState(post('published_posted','https://x.com/MevricNews/status/123'))).toBe('published');
+    expect(normalizePostState(post('published','https://x.com/1737725812030185472/status/2135543510379983112'))).toBe('published');
+    expect(()=>normalizePostState(post('published','https://x.com/1737725812030185473/status/123'))).toThrow('Unverified');
     expect(normalizePostState(post('failed'))).toBe('failed');
   });
   it('stops at a partially failed job rather than automatically retrying',async()=>{

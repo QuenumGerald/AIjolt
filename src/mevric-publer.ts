@@ -16,7 +16,7 @@ export function normalizePostState(p: Post): PublerState {
   if (['published', 'published_posted'].includes(p.state) && p.post_link) {
     const link = new URL(p.post_link);
     if (link.protocol === 'https:' && ['x.com','twitter.com','www.x.com','www.twitter.com'].includes(link.hostname)
-      && /^\/MevricNews\/status\/\d+\/?$/i.test(link.pathname)) return 'published';
+      && /^\/(?:MevricNews|1737725812030185472)\/status\/\d+\/?$/i.test(link.pathname)) return 'published';
   }
   if (p.state === 'failed') return 'failed';
   if (/^scheduled(?:_|$)/.test(p.state) || p.state === 'queued') return 'queued';
