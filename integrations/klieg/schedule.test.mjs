@@ -15,7 +15,7 @@ test('queue is data-only, rejects bad coverage on actual adapter and determinist
 test('Luna can reorder only exact candidates; no generated facts',async()=>{
  const q=await collect({rank:fakeRank,now,maxTopics:2});
  let options;
- const ordered=await orderWithLuna(q,{key:'mock',fetcher:async(url,o)=>{options=JSON.parse(o.body);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(q.candidates.map(c=>({id:c.topic,hook:'question'})).reverse())}}]}));}});
+ const ordered=await orderWithLuna(q,{key:'mock',fetcher:async(url,o)=>{options=JSON.parse(o.body);return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(q.candidates.map((_,i)=>[i,1]).reverse())}}]}));}});
  assert.equal(options.model,'openai/gpt-6-luna');assert.equal(options.reasoning_effort,'none');assert.equal(ordered.candidates[0].id,q.candidates[1].id);assert.equal(ordered.candidates[0].hook,'question');assert.deepEqual(ordered.candidates[0].data,q.candidates[1].data);assert.match(ordered.candidates[0].posts[0],/Top 20:/);assert.ok(makePlan(ordered,{entries:[]},{now:+now}));
  await assert.rejects(orderWithLuna(q,{key:'mock',fetcher:async()=>new Response(JSON.stringify({choices:[{message:{content:'["fake"]'}}]}))}),/Invalid/);
 });
@@ -61,4 +61,13 @@ test('catalog metadata cannot become publishable without exact approved adapter 
  assert.equal(q.candidates[0].cooldownKey,'mobile');
  const second=await collect({catalog,rank,maxTopics:1,now,history:[{cooldownKey:'mobile',at:now.toISOString()}]});
  assert.notEqual(second.candidates[0].topic,'IT.CEL.SETS.P2');
+});
+test('Luna can generate a generic teaser but cannot alter factual ranking or smuggle unsupported claims',async()=>{
+ const q=await collect({rank:fakeRank,now,maxTopics:2});
+ const ordered=await orderWithLuna(q,{key:'mock',fetcher:async()=>new Response(JSON.stringify({choices:[{message:{content:JSON.stringify([[0,0,'Where would you expect your country to rank?'],[1,0,'Why is France the worst?']])}}]}))});
+ assert.equal(ordered.candidates[0].teaser,'Where would you expect your country to rank?');
+ assert.equal(ordered.candidates[1].teaser,undefined);
+ assert.ok(ordered.candidates[0].posts[0].includes('GDP per person'));
+ assert.equal(ordered.candidates[0].data,q.candidates[0].data);
+ assert.ok(makePlan(ordered,{entries:[]},{now:+now}));
 });
