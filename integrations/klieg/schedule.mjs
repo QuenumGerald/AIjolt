@@ -1,6 +1,7 @@
 import {readFile,mkdir,rmdir,stat} from 'node:fs/promises';
 import {resolve,dirname,basename} from 'node:path';
 import {videoCaption,TOPICS} from './video/dataset.mjs';
+import {makeReveal} from './video/reveal.mjs';
 import {pathToFileURL} from 'node:url';
 import {Publer,normalizeState} from '../publer/publer.mjs';
 import {saveAtomic,renderVerified} from './queue.mjs';
@@ -37,13 +38,15 @@ export function selectMixedPlan(queue,ledger,videoQueue,{now=Date.now(),external
  if(!videoQueue||videoQueue.schema!==1||!Array.isArray(videoQueue.candidates))return list;
  const recent=ledger.entries.filter(e=>now-Date.parse(e.at)<DAY),used=recent.reduce((n,e)=>n+e.count,0)+externalPosts;
  if(recent.length>=MAX_THREADS||used+1>maxPosts||recent.filter(e=>e.kind==='video').length>=maxVideos||recent.at(-1)?.kind==='video'&&list)return list;
- const video=videoQueue.candidates.find(c=>/^[a-f0-9]{64}$/.test(c.id)&&TOPICS.some(t=>t.id===c.topic)&&now-Date.parse(c.verifiedAt)>=0&&now-Date.parse(c.verifiedAt)<=DAY*7&&!ledger.entries.some(e=>now-Date.parse(e.at)<RECENT&&(e.topic===c.topic||e.id===c.id)));
+ const video=videoQueue.candidates.find(c=>/^[a-f0-9]{64}$/.test(c.id)&&(TOPICS.some(t=>t.id===c.topic)||topics.some(t=>t.indicator===c.topic))&&now-Date.parse(c.verifiedAt)>=0&&now-Date.parse(c.verifiedAt)<=DAY*7&&!ledger.entries.some(e=>now-Date.parse(e.at)<RECENT&&(e.topic===c.topic||e.id===c.id)));
  return video?{...video,kind:'video',at:new Date(now+5*60_000).toISOString()}:list;
 }
 export async function verifyVideo(plan,dir){
  const input=resolve(dir,plan.id+'.json'),media=resolve(dir,plan.id+'.mp4');if(resolve(plan.input)!==input||resolve(plan.mp4)!==media)throw Error('Video outside approved state directory');
  const d=JSON.parse(await readFile(input,'utf8')),topic=TOPICS.find(t=>t.id===plan.topic);
- if(d.id!==plan.id||d.topic!==plan.topic||d.quality!=='official_source'||d.source.url!=='https://data.worldbank.org/indicator/'+d.topic||d.title!==topic.title||d.metric!==topic.metric||videoCaption(d)!==plan.caption)throw Error('Video evidence mismatch');
+ if(d.id!==plan.id||d.topic!==plan.topic||d.quality!=='official_source'||videoCaption(d)!==plan.caption)throw Error('Video evidence mismatch');
+ if(d.mode==='reveal'){if(JSON.stringify(makeReveal(d.sourceCandidate))!==JSON.stringify(d))throw Error('Reveal evidence mismatch');}
+ else if(!topic||d.source.url!=='https://data.worldbank.org/indicator/'+d.topic||d.title!==topic.title||d.metric!==topic.metric)throw Error('Unapproved series source');
  const st=await stat(media);if(!st.isFile()||st.size<10000||st.size>20*1024*1024)throw Error('Video file missing or invalid');return {data:d,media};
 }
 export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),externalPosts=0,live=false,maxPosts=DEFAULT_POSTS,videoQueue,videoDir,videoEnabled=false}){

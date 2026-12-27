@@ -7,10 +7,11 @@ from functools import lru_cache
 D=Path(sys.argv[1]); OUT=Path(sys.argv[2]); data=json.loads(D.read_text())
 if data.get('schema')!=1 or data.get('quality')!='official_source':raise ValueError('Documented dataset required')
 entities={e['id']:e for e in data['entities']};series=data['series'];years=[p['year'] for p in series];values={p['year']:p['values'] for p in series}
-if len(entities)<10 or len(years)<2 or years!=list(range(years[0],years[-1]+1)) or any(set(p['values'])!=set(entities) or any(type(v) not in (int,float) or not math.isfinite(v) or v<0 for v in p['values'].values()) for p in series):raise ValueError('Incomplete series')
+reveal=data.get('mode')=='reveal'
+if len(entities)<10 or (not reveal and len(years)<2) or years!=list(range(years[0],years[-1]+1)) or any(set(p['values'])!=set(entities) or any(type(v) not in (int,float) or not math.isfinite(v) or v<0 for v in p['values'].values()) for p in series):raise ValueError('Incomplete series')
 if len(set(years))!=len(years):raise ValueError('Duplicate years')
-rank={y:sorted(entities,key=lambda c:(-values[y][c],c)) for y in years}
-if any(values[y][rank[y][0]]<=0 for y in years):raise ValueError('Degenerate ranking')
+rank={y:list(data['ranking']) if reveal else sorted(entities,key=lambda c:(-values[y][c],c)) for y in years}
+if any(max(values[y].values())<=0 for y in years):raise ValueError('Degenerate ranking')
 PAPER='#faf8f3'; INK='#242b33'; MUTED='#626970'; LINE='#dad6cf'; RED='#ad3e38';ORANGE='#cb7729';OTHER='#557991'
 W,H=720,840;fps=60;duration=36;frames=fps*duration
 F='/usr/share/fonts/truetype/freefont/FreeSans.ttf';B='/usr/share/fonts/truetype/freefont/FreeSansBold.ttf';SB='/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf';E='/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'
@@ -38,13 +39,26 @@ def fit(draw,text,size,width,serif=False,bold=True,minimum=12):
  return font(size,bold,serif)
 base=Image.new('RGB',(W,H),PAPER);d=ImageDraw.Draw(base)
 title=data['title'];d.text((30,23),title,font=fit(d,title,33,660,True),fill=INK)
-sub=f"{data['metric']}, {start}–{end}";d.text((31,72),sub,font=fit(d,sub,18,660,bold=False),fill=MUTED)
+sub=f"{data['metric']}, {start}" if reveal else f"{data['metric']}, {start}–{end}";d.text((31,72),sub,font=fit(d,sub,18,660,bold=False),fill=MUTED)
 d.line((30,160,690,160),fill=LINE,width=1);rowh=52;starty=166;bx=185;barw=397;d.line((bx,166,bx,688),fill=LINE,width=1);d.line((30,699,690,699),fill=INK,width=1)
 d.text((30,814),str(start),font=font(13),fill=MUTED);d.text((690,814),str(end),font=font(13),fill=MUTED,anchor='ra')
 def smooth(x):return x*x*(3-2*x)
 def lerp(a,b,t):return a+(b-a)*t
 
+def reveal_frame(i):
+ t=i/fps;prog=max(0,min(1,(t-.75)/(duration-2.5)));im=base.copy();d=ImageDraw.Draw(im);d.text((30,101),str(start),font=font(64,True),fill=INK,anchor='lt');d.text((690,127),'TOP 10',font=font(13,True),fill=MUTED,anchor='ra');full=rank[start];maxv=max(values[start].values());step=prog*10
+ for idx,c in enumerate(full):
+  yy=starty+idx*rowh;v=values[start][c];amount=max(0,min(1,step-(9-idx)));shown=amount>0
+  if not shown:
+   d.text((30,yy+7),f'{idx+1:02d}',font=font(16,True),fill=MUTED);d.line((72,yy+19,580,yy+19),fill=LINE,width=1);continue
+  x=bx+max(2,round(barw*v/maxv*smooth(amount)));fill=ORANGE if idx==0 else OTHER;d.rectangle((bx,yy+4,x,yy+35),fill=fill)
+  if c in flags:im.paste(flags[c],(30,yy+6),flags[c]);d=ImageDraw.Draw(im)
+  label=entities[c]['name'];lx=72 if c in flags else 30;d.text((lx,yy+7),label,font=fit(d,label,21,bx-lx-8),fill=INK)
+  vtext=entities[c].get('label',fmt(v));d.text((x+10,yy+7),vtext,font=fit(d,vtext,20,690-x-10),fill=INK)
+ winner=full[0];line='Can you guess number one?' if step<9.3 else f'Number one: {entities[winner]["name"]}';detail='The answer is at the end.' if step<9.3 else entities[winner].get('label',fmt(values[start][winner]));d.rectangle((30,719,34,779),fill=ORANGE);d.text((46,716),line,font=fit(d,line,23,640,True),fill=INK);d.text((46,754),detail,font=fit(d,detail,18,640,bold=False),fill=MUTED);d.rectangle((30,800,690,803),fill=LINE);d.rectangle((30,800,30+max(2,round(660*prog)),803),fill=INK);return im
+
 def frame(i):
+ if reveal:return reveal_frame(i)
  t=i/fps;prog=max(0,min(1,(t-.75)/(duration-2.5)));exact=start+(end-start)*prog;y=int(exact);n=min(end,y+1);u=exact-y;pos=smooth(u);show=y if u<.5 else n
  r0={c:j for j,c in enumerate(rank[y])};r1={c:j for j,c in enumerate(rank[n])};top=set(rank[y][:11])|set(rank[n][:11]);im=base.copy();d=ImageDraw.Draw(im)
  d.text((30,101),str(show),font=font(64,True),fill=INK,anchor='lt');d.text((690,127),'TOP 10',font=font(13,True),fill=MUTED,anchor='ra')
