@@ -69,3 +69,50 @@ node integrations/klieg/thread.mjs 2023
 ```
 
 The continuation label matches X's English UI wording. In an ordinary thread it is plain text, not the native expandable long-post button; the succeeding entries are actual reply posts.
+
+## Publer cutover (Klieg only)
+
+`node queue.mjs STATE_DIR/queue.json` fetches only approved World Bank datasets,
+uses each latest common candidate year with >=65% eligible economy coverage,
+drops sparse years, excludes aggregates, and builds long English threads from actual
+values. Missing data is never imputed. An optional `KLIEG_GMI_KEY_FILE` allows one
+bounded GPT-6 Luna editorial ordering request (no reasoning); model output cannot
+change a row, source, year, or topic. No API key, production state or private data
+belongs in Git. Queue ordering failure falls back to original verified order.
+The initial verified queue is deliberately limited: publication must pause upon
+exhaustion rather than recycle the same indicators or fabricate new data.
+
+`node schedule.mjs STATE_DIR preview` performs no Publer operation. Live mode
+requires both `KLIEG_LIVE=approved-publer-klieg` and `KLIEG_PUBLER_KEY_FILE`.
+It reserves state before submitting a single X thread, verifies provider job and
+post details and stops on ambiguity. A queued post is not a published post.
+No new attempts are allowed until an ambiguous reservation is manually reconciled
+against the exact provider post and comments. Never delete or replay the old deals
+ledger. Each tweet counts; conservative rolling budgets are 60 tweets and 9 threads,
+including provider recent activity. Shared API throughput is kept low by running
+just one native thread per timer invocation. Repeating an indicator within 90 days
+is prohibited. Unknown/incomplete provider history blocks scheduling.
+
+Server2 staging (root approval required before write or activation):
+```sh
+# checkout feature/publer-klieg into a NEW release, not /opt/klieg
+cd /opt/klieg-data-release
+node --test integrations/klieg/*.test.mjs integrations/publer/*.test.mjs
+install -d -o klieg -g klieg -m 0700 /var/lib/klieg-data
+sudo -u klieg node integrations/klieg/queue.mjs /var/lib/klieg-data/queue.json
+sudo -u klieg node integrations/klieg/schedule.mjs /var/lib/klieg-data preview
+# Prepare read-only secret file accessible ONLY to service user.
+# Install units from integrations/klieg/systemd; edit release/secret paths as needed.
+# Preserve old deals service state and timer configuration before cutover.
+systemctl stop klieg-deals.timer
+systemctl disable klieg-deals.timer
+systemctl stop klieg-deals.service
+systemctl daemon-reload
+systemctl enable --now klieg-data.timer
+```
+Rollback: stop and disable `klieg-data.timer`, stop `klieg-data.service`, verify
+provider scheduled threads and reconcile the new ledger before any further edits.
+Do **not** automatically re-enable old deals publication; this would resume retired
+content. Restore its timer only after explicit approval and history reconciliation.
+Existing source checkout and deals ledger remain unmodified. Keep new state, including
+reservations, across deploys. Never clear a lock until confirming no scheduler runs.

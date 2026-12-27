@@ -7,14 +7,14 @@ export function flag(iso2){
  if(typeof iso2!=='string'||!/^[A-Z]{2}$/.test(iso2))return '🌐';
  return String.fromCodePoint(...[...iso2].map(c=>0x1f1e6+c.charCodeAt(0)-65));
 }
-export function splitRanking({title,year,ranked,source,sourceLabel,iso2ByIso3={}}){
+export function splitRanking({title,year,ranked,source,sourceLabel,iso2ByIso3={},format=n=>n.toFixed(2)+'%',valid=n=>n>=0&&n<=100}){
  if(!title||!Array.isArray(ranked)||ranked.length<10||ranked.length>50)throw Error('Long ranking requires 10–50 verified rows');
  if(!/^https:\/\//.test(source)||!sourceLabel)throw Error('Verified source required');
  const header=`⚡ ${title} (${year})`;
  const rows=ranked.map((r,i)=>{
-  if(typeof r.name!=='string'||!Number.isFinite(r.value)||r.value<0||r.value>100||!Number.isInteger(r.rank))throw Error('Invalid row');
+  if(typeof r.name!=='string'||!Number.isFinite(r.value)||!valid(r.value)||!Number.isInteger(r.rank))throw Error('Invalid row');
   if(i>0&&r.value>ranked[i-1].value)throw Error('Ranking out of order');
-  return `${r.rank}. ${flag(iso2ByIso3[r.code])} ${r.name}: ${r.value.toFixed(2)}%`;
+  return `${r.rank}. ${flag(iso2ByIso3[r.code])} ${r.name}: ${format(r.value)}`;
  });
  const sourceLine=`Source: ${sourceLabel}\n${source}`;
  const chunks=[];let current=[];

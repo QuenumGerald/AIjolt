@@ -35,9 +35,9 @@ export function normalizeState(p){
   return 'unknown';
 }
 export class Publer {
-  constructor({keyFile,channel,account,workspace,fetcher=globalThis.fetch}){
+  constructor({keyFile,channel,account,workspace,fetcher=globalThis.fetch,allowKliegSchedule=false}){
     if(!['nox','mevric','klieg'].includes(channel)||!workspace||!keyFile)throw new Error('Missing config');
-    this.keyFile=keyFile;this.channel=channel;this.account=requireAccount(account);this.workspace=workspace;this.fetcher=fetcher;
+    this.keyFile=keyFile;this.channel=channel;this.account=requireAccount(account);this.workspace=workspace;this.fetcher=fetcher;this.allowKliegSchedule=allowKliegSchedule;
   }
   async request(path,{method='GET',body,params}={}){
     const key=(await readFile(this.keyFile,'utf8')).trim();
@@ -78,7 +78,7 @@ export class Publer {
   async prepare(text,options={}){
     const mode=options.mode||'draft';
     const payload=postPayload(this.channel,this.account,text,options);
-    if(mode!=='draft')throw new Error('Staging adapter: live publication disabled');
+    if(mode!=='draft'&&!(mode==='schedule'&&this.channel==='klieg'&&this.allowKliegSchedule))throw new Error('Staging adapter: live publication disabled');
     await this.health();
     const query=text.match(/AIJOLT TEST [a-z0-9]+/)?.[0]||text.match(/https?:\/\/[^\s]+/)?.[0]||text.slice(0,40);
     const before=(await this.list('all',query)).posts.filter(p=>p.account_id===this.account.id&&p.text===text);
@@ -87,7 +87,7 @@ export class Publer {
     await this.poll(job_id);
     for(let i=0;i<5;i++){
       const rows=(await this.list(mode==='draft'?'draft':'scheduled',query)).posts.filter(p=>p.account_id===this.account.id&&p.text===text);
-      if(rows.length===1){const p=await this.get(rows[0].id);if(p.text!==text)throw new PublerError('Text mismatch',{ambiguous:true});if(options.thread?.length){const comments=p.comments??rows[0].comments;if(!Array.isArray(comments)||comments.length!==options.thread.length||comments.some((c,i)=>c.text!==options.thread[i]))throw new PublerError('Thread replies not verified',{ambiguous:true});}if(mode==='draft'&&(p.state!=='draft'||p.scheduled_at))throw new PublerError('Unexpected draft state',{ambiguous:true});return p;}
+      if(rows.length===1){const p=await this.get(rows[0].id);if(p.text!==text)throw new PublerError('Text mismatch',{ambiguous:true});if(options.thread?.length){const comments=p.comments??rows[0].comments;if(!Array.isArray(comments)||comments.length!==options.thread.length||comments.some((c,i)=>c.text!==options.thread[i]))throw new PublerError('Thread replies not verified',{ambiguous:true});}if(mode==='draft'&&(p.state!=='draft'||p.scheduled_at))throw new PublerError('Unexpected draft state',{ambiguous:true});if(mode==='schedule'&&(normalizeState(p)!=='queued'||Math.abs(Date.parse(p.scheduled_at)-Date.parse(options.at))>1000||!Number.isFinite(Date.parse(p.scheduled_at))))throw new PublerError('Unexpected schedule state/time',{ambiguous:true});return p;}
       if(rows.length>1)throw new PublerError('Duplicate or ambiguous matches',{ambiguous:true});
       await sleep(1000);
     }

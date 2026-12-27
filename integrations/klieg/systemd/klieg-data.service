@@ -1,0 +1,19 @@
+[Unit]
+Description=Klieg verified data thread publisher
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=klieg
+Group=klieg
+WorkingDirectory=/opt/klieg-data-release
+Environment=KLIEG_LIVE=approved-publer-klieg
+Environment=KLIEG_PUBLER_KEY_FILE=/etc/klieg-data/publer.key
+ExecStart=/usr/bin/node integrations/klieg/schedule.mjs /var/lib/klieg-data live
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/klieg-data
+UMask=0077
+TimeoutStartSec=90
