@@ -17,6 +17,18 @@ export function diversifyJobCandidates<T extends { company: string; score: numbe
 
 import type Database from 'better-sqlite3';
 
+// Give every company a turn before filling additional slots from large boards.
+export function selectJobCandidates<T>(db: Database.Database, limit: number): T[] {
+  return db.prepare(`WITH ranked AS (
+    SELECT j.*, ROW_NUMBER() OVER (
+      PARTITION BY lower(trim(j.company)) ORDER BY j.score DESC, j.id ASC
+    ) AS company_rank
+    FROM jobs j WHERE j.status='active' AND NOT EXISTS (
+      SELECT 1 FROM publications p WHERE p.job_id=j.id AND p.status IN ('published','queued','skipped')
+    )
+  ) SELECT * FROM ranked ORDER BY company_rank ASC, score DESC, id ASC LIMIT ?`).all(limit) as T[];
+}
+
 export type PostedJobIdentity = { company: string; title: string; url: string; text: string };
 
 /** All-time last two posts for rotation; exactly 14 days of posts for title dedupe. */

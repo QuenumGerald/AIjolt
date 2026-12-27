@@ -17,8 +17,9 @@ export function jobSlotsToday(input: {
 }): number {
   const usable = usableQueueSlots(input.capacity, input.reserve);
   const roomInQueue = Number.isFinite(usable) ? Math.max(0, usable - input.jobQueued - input.newsQueued) : Number.POSITIVE_INFINITY;
-  const roomInDay = Math.max(0, input.maxJobsPerDay - input.jobsToday);
-  const roomOnChannel = Math.max(0, (input.maxXPostsPerDay ?? Number.POSITIVE_INFINITY) - input.jobsToday - (input.newsToday ?? 0));
+  const roomInDay = input.maxJobsPerDay === 0 ? Number.POSITIVE_INFINITY : Math.max(0, input.maxJobsPerDay - input.jobsToday);
+  const channelCap = input.maxXPostsPerDay === 0 ? Number.POSITIVE_INFINITY : (input.maxXPostsPerDay ?? Number.POSITIVE_INFINITY);
+  const roomOnChannel = Math.max(0, channelCap - input.jobsToday - (input.newsToday ?? 0));
   const cycleCap = input.maxPerCycle ?? Number.POSITIVE_INFINITY;
   const roomInCycle = Math.max(0, cycleCap - (input.emittedThisCycle ?? 0));
   return Math.min(roomInQueue, roomInDay, roomOnChannel, roomInCycle);
@@ -38,7 +39,8 @@ export function newsSlotsToday(input: {
   const usable = usableQueueSlots(input.capacity, input.reserve);
   const roomInQueue = Number.isFinite(usable) ? Math.max(0, usable - input.jobQueued - input.newsQueued) : Number.POSITIVE_INFINITY;
   const newsCap = Math.max(0, input.maxNewsPerDay - input.newsToday);
-  const roomOnChannel = Math.max(0, (input.maxXPostsPerDay ?? Number.POSITIVE_INFINITY) - (input.jobsToday ?? 0) - input.newsToday);
+  const channelCap = input.maxXPostsPerDay === 0 ? Number.POSITIVE_INFINITY : (input.maxXPostsPerDay ?? Number.POSITIVE_INFINITY);
+  const roomOnChannel = Math.max(0, channelCap - (input.jobsToday ?? 0) - input.newsToday);
   const cycleCap = input.maxPerCycle ?? Number.POSITIVE_INFINITY;
   return Math.min(roomInQueue, newsCap, roomOnChannel, cycleCap);
 }

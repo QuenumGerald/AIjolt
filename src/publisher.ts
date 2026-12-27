@@ -2,7 +2,7 @@ import { config } from './config.js';
 import { db, rowToJob } from './db.js';
 import { generatePost } from './posts.js';
 import { evaluateJobPost, shouldSkipForHistory } from './post-quality.js';
-import { diversifyJobCandidates, postedJobHistory } from './job-selection.js';
+import { diversifyJobCandidates, postedJobHistory, selectJobCandidates } from './job-selection.js';
 import { noxJobRejection } from './job-policy.js';
 import { logger } from './logger.js';
 import { nextCustomDueAt } from './schedule.js';
@@ -196,7 +196,7 @@ export async function publish(dryRunFlag = false) {
   // Widen candidate pool, and rotate hiring companies instead of endlessly
   // retrying the same 40 top-scored offers every 20 minutes.
   const recentCompanies = db.prepare(`SELECT j.company AS company FROM publications p JOIN jobs j ON j.id=p.job_id WHERE p.network='x' AND p.status IN ('published','queued') ORDER BY datetime(coalesce(p.due_at,p.created_at)) DESC LIMIT 25`).all() as Array<{company:string}>;
-  const candidates = db.prepare(`SELECT * FROM jobs j WHERE status='active' AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.job_id=j.id AND p.status IN ('published','queued','skipped')) ORDER BY score DESC LIMIT ?`).all(Math.max(1500, config.jobsPerCycle * 20)) as any[];
+  const candidates = selectJobCandidates<any>(db, Math.max(1500, config.jobsPerCycle * 20));
   const approvedBoards = [...config.boards.greenhouse, ...config.boards.lever, ...config.boards.ashby];
   const rejected = new Map<string, number>();
   const eligibleRows = candidates.filter(row => {
@@ -219,7 +219,7 @@ export async function publish(dryRunFlag = false) {
   const emitted: Record<Network, number> = { x: 0, linkedin: 0 };
   const dailyCount = Object.fromEntries((['x', 'linkedin'] as Network[]).map(network => [network, dailyJobCount(network)])) as Record<Network, number>;
   if (!dry) {
-    const jobsWanted = Math.max(0, config.daily.x - dailyCount.x);
+    const jobsWanted = config.daily.x === 0 ? config.jobsPerCycle : Math.max(0, config.daily.x - dailyCount.x);
     await makeRoomForJobPosts(jobsWanted);
   }
   for (const row of rows) for (const network of ['x', 'linkedin'] as Network[]) {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { diversifyJobCandidates } from '../src/job-selection.js';
+import Database from 'better-sqlite3';
+import { diversifyJobCandidates, selectJobCandidates } from '../src/job-selection.js';
 
 describe('diverse job selection', () => {
   it('still honors AI quality scores, but surfaces companies not recently featured', () => {
@@ -35,5 +36,23 @@ describe('diverse job selection', () => {
       {company:'Figma',score:69},
     ],[{company:'  reddit'}]);
     expect(result[0].company).toBe('Figma');
+  });
+});
+
+describe('company-balanced candidate pool', () => {
+  it('includes small boards before the highest scoring company fills the limit', () => {
+    const db = new Database(':memory:');
+    try {
+      db.exec('CREATE TABLE jobs(id INTEGER PRIMARY KEY, company TEXT, score REAL, status TEXT); CREATE TABLE publications(job_id INTEGER, status TEXT);');
+      const insert = db.prepare("INSERT INTO jobs VALUES(?,?,?,'active')");
+      for (let i=1;i<=20;i++) insert.run(i,'Large employer',100-i);
+      insert.run(21,'Small employer',50);
+      insert.run(22,'Another employer',40);
+      insert.run(23,'Already published',99);
+      db.exec("INSERT INTO publications VALUES(23,'published')");
+      const rows = selectJobCandidates<{company:string; id:number}>(db,3);
+      expect(rows.map(row=>row.company)).toEqual(['Large employer','Small employer','Another employer']);
+      expect(rows[0].id).toBe(1);
+    } finally { db.close(); }
   });
 });
