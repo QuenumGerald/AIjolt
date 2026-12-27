@@ -1,0 +1,18 @@
+[Unit]
+Description=Refresh exclusively source-verified Klieg editorial queue
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=klieg
+Group=klieg
+WorkingDirectory=/opt/klieg-data-release
+Environment=KLIEG_GMI_KEY_FILE=/etc/klieg-data/gmi.key
+ExecStart=/usr/bin/node integrations/klieg/queue.mjs /var/lib/klieg-data/queue.json /var/lib/klieg-data/ledger.json
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/klieg-data
+UMask=0077
+TimeoutStartSec=600

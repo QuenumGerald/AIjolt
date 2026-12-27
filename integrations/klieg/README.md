@@ -79,8 +79,7 @@ values. Missing data is never imputed. An optional `KLIEG_GMI_KEY_FILE` allows o
 bounded GPT-6 Luna editorial ordering request (no reasoning); model output cannot
 change a row, source, year, or topic. No API key, production state or private data
 belongs in Git. Queue ordering failure falls back to original verified order.
-The initial verified queue is deliberately limited: publication must pause upon
-exhaustion rather than recycle the same indicators or fabricate new data.
+The initial verified queue is deliberately limited: a daily refresh excludes previously scheduled indicators (90 days); publication must pause upon exhaustion rather than recycle the same indicators or fabricate new data. Expanding the editorial catalog requires adding approved, tested sources.
 
 `node schedule.mjs STATE_DIR preview` performs no Publer operation. Live mode
 requires both `KLIEG_LIVE=approved-publer-klieg` and `KLIEG_PUBLER_KEY_FILE`.
@@ -88,7 +87,7 @@ It reserves state before submitting a single X thread, verifies provider job and
 post details and stops on ambiguity. A queued post is not a published post.
 No new attempts are allowed until an ambiguous reservation is manually reconciled
 against the exact provider post and comments. Never delete or replay the old deals
-ledger. Each tweet counts; conservative rolling budgets are 60 tweets and 9 threads,
+ledger. Each tweet counts; conservative rolling budgets default to 60 tweets and 9 threads (\`KLIEG_DAILY_MAX\` can override to at most 100 tweets),
 including provider recent activity. Shared API throughput is kept low by running
 just one native thread per timer invocation. Repeating an indicator within 90 days
 is prohibited. Unknown/incomplete provider history blocks scheduling.
@@ -108,7 +107,7 @@ systemctl stop klieg-deals.timer
 systemctl disable klieg-deals.timer
 systemctl stop klieg-deals.service
 systemctl daemon-reload
-systemctl enable --now klieg-data.timer
+systemctl enable --now klieg-data-refresh.timer klieg-data.timer
 ```
 Rollback: stop and disable `klieg-data.timer`, stop `klieg-data.service`, verify
 provider scheduled threads and reconcile the new ledger before any further edits.

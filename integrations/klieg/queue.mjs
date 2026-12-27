@@ -11,10 +11,19 @@ const EDITORIAL=Object.freeze([
  {indicator:'IT.NET.USER.ZS',years:[2025,2024,2023],title:'20 economies by internet use (% of population)'},
  {indicator:'SP.URB.TOTL.IN.ZS',years:[2025,2024],title:'20 economies with greatest urban population share'},
  {indicator:'IT.NET.BBND.P2',years:[2025,2024,2023],title:'20 economies by fixed broadband subscriptions per 100 people'},
+ {indicator:'IS.AIR.PSGR',years:[2025,2024,2023],title:'20 economies by passengers carried by registered airlines'},
+ {indicator:'NE.CON.PRVT.PC.KD',years:[2025,2024,2023],title:'20 economies by household consumption per person'},
+ {indicator:'SL.EMP.SELF.ZS',years:[2025,2024],title:'20 economies by share of self-employed workers'},
+ {indicator:'SP.POP.65UP.TO.ZS',years:[2025,2024],title:'20 economies by share of people aged 65+'},
+ {indicator:'EN.POP.DNST',years:[2025,2024,2023],title:'20 most densely populated economies'},
+ {indicator:'AG.LND.TOTL.K2',years:[2025,2024,2023],title:'20 largest economies by land area'},
+ {indicator:'TX.VAL.TECH.CD',years:[2025,2024,2023],title:'20 economies by high-technology export value'},
+ {indicator:'BX.TRF.PWKR.CD.DT',years:[2025,2024,2023],title:'20 economies receiving most personal remittances'},
+ {indicator:'SL.TLF.CACT.ZS',years:[2025,2024],title:'20 economies by labour force participation (15+)'},
  {indicator:'SP.DYN.TFRT.IN',years:[2025,2024,2023],title:'20 economies by births per woman'},
 ]);
 export const topics=EDITORIAL;
-export async function collect({rank=makeRanking,now=new Date(),excluded=[],maxTopics=9}={}){
+export async function collect({rank=makeRanking,now=new Date(),excluded=[],maxTopics=25}={}){
  const candidates=[], rejected=[];
  for(const topic of EDITORIAL.filter(x=>!excluded.includes(x.indicator)).slice(0,maxTopics)){
   for(const year of topic.years)try{
@@ -43,8 +52,10 @@ export async function saveAtomic(path,data){
  const temp=path+'.'+process.pid+'.tmp';await writeFile(temp,JSON.stringify(data,null,2)+'\n',{mode:0o600});await rename(temp,path);
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
- const [path]=process.argv.slice(2);if(!path)throw Error('Queue path required');
- let queue=await collect();
+ const [path,ledgerPath]=process.argv.slice(2);if(!path)throw Error('Queue path required');
+ let excluded=[];
+ if(ledgerPath)try{const ledger=JSON.parse(await readFile(ledgerPath,'utf8'));if(ledger.entries.some(e=>['reserved','ambiguous'].includes(e.state)))throw Error('Unresolved prior attempt; refresh paused');excluded=ledger.entries.filter(e=>Date.now()-Date.parse(e.at)<90*86400000).map(e=>e.topic);}catch(e){if(e.code!=='ENOENT')throw e;}
+ let queue=await collect({excluded});
  if(process.env.KLIEG_GMI_KEY_FILE)try{queue=await orderWithLuna(queue,{key:(await readFile(process.env.KLIEG_GMI_KEY_FILE,'utf8')).trim()});}catch(e){console.error('Editorial ordering unavailable; retaining verified order:',e.message);}
  await saveAtomic(path,queue);console.log(JSON.stringify({verified:queue.candidates.map(c=>({topic:c.topic,year:c.data.year,posts:c.posts.length})),rejected:queue.rejected}));
 }

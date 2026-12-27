@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh Klieg verified queue daily
+[Timer]
+OnCalendar=*-*-* 02:45:00 UTC
+Persistent=false
+RandomizedDelaySec=120
+[Install]
+WantedBy=timers.target

@@ -9,10 +9,11 @@ const DAY=86400000;
 export const ACCOUNT={id:'6b311d1f7b1e356524855766',username:'@True_Klieg'};
 const WORKSPACE='6b31168e35998a42fe2e581d';
 const RECENT=90*DAY;
-export const MAX_POSTS=60;
+export const MAX_POSTS=100;
+export const DEFAULT_POSTS=60;
 export const MAX_THREADS=9;
-export function makePlan(queue,ledger,{now=Date.now(),externalPosts=0,maxPosts=MAX_POSTS,maxThreads=MAX_THREADS}={}){
- if(!Number.isFinite(externalPosts)||externalPosts<0||maxPosts>MAX_POSTS||maxThreads>MAX_THREADS)throw Error('Unsafe publication cap');
+export function makePlan(queue,ledger,{now=Date.now(),externalPosts=0,maxPosts=DEFAULT_POSTS,maxThreads=MAX_THREADS}={}){
+ if(!Number.isSafeInteger(externalPosts)||externalPosts<0||!Number.isSafeInteger(maxPosts)||maxPosts<1||maxPosts>MAX_POSTS||maxThreads>MAX_THREADS)throw Error('Unsafe publication cap');
  if(queue.schema!==1||!Array.isArray(queue.candidates)||!Array.isArray(ledger.entries))throw Error('Invalid state');
  if(ledger.entries.some(e=>e.state==='reserved'||e.state==='ambiguous'))throw Error('Unresolved prior attempt; review manually before scheduling');
  const recent=ledger.entries.filter(e=>now-Date.parse(e.at)<DAY);
@@ -32,8 +33,8 @@ export function makePlan(queue,ledger,{now=Date.now(),externalPosts=0,maxPosts=M
  const at=new Date(now+5*60_000).toISOString();
  return {...planned,at};
 }
-export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),externalPosts=0,live=false}){
- const plan=makePlan(queue,ledger,{now,externalPosts});
+export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),externalPosts=0,live=false,maxPosts=DEFAULT_POSTS}){
+ const plan=makePlan(queue,ledger,{now,externalPosts,maxPosts});
  if(!plan)return {status:'no_fresh_verified_content_or_capacity'};
  if(!live)return {status:'preview',topic:plan.topic,count:plan.posts.length,at:plan.at};
  const entry={id:plan.id,topic:plan.topic,at:plan.at,count:plan.posts.length,state:'reserved'};
@@ -44,6 +45,34 @@ export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),ex
   entry.state='queued';entry.providerId=post.id;await persist(ledger);
   return {status:'queued_not_published',topic:plan.topic,count:entry.count,id:post.id,at:entry.at};
  }catch(e){entry.state='ambiguous';await persist(ledger);throw Error('Reserved attempt needs manual reconciliation; no retry: '+e.message);}
+}
+// Publer lists use 0-based pages and return total, without has_more.
+export async function providerCapacity(client,{now=Date.now()}={}){
+ let count=0;
+ for(const state of ['scheduled','published']){
+  const seen=new Set();let total;
+  const from=new Date(now-DAY-3600000).toISOString();
+  const to=new Date(now+DAY+3600000).toISOString();
+  for(let page=0;page<20;page++){
+   const result=await client.request('/posts',{params:{state,'account_ids[]':ACCOUNT.id,from,to,page}});
+   if(!Array.isArray(result.posts)||!Number.isSafeInteger(result.total)||result.total<0)throw Error('Provider history incomplete');
+   total??=result.total;
+   if(total!==result.total)throw Error('Provider history changed during review');
+   for(const p of result.posts){
+    if(!p.id||seen.has(p.id)||p.account_id!==ACCOUNT.id)throw Error('Duplicate or mismatched provider history');
+    seen.add(p.id);
+    const time=Date.parse(p.scheduled_at??p.published_at??p.created_at);
+    if(!Number.isFinite(time)||time<Date.parse(from)||time>Date.parse(to))throw Error('Provider history outside requested range');
+    if(time>=now-DAY&&time<=now+DAY){
+     if(!Array.isArray(p.comments))throw Error('Provider comments incomplete');
+     count+=1+p.comments.length;
+    }
+   }
+   if(seen.size===total)break;
+   if(seen.size>total||!result.posts.length||page===19)throw Error('Provider pagination incomplete');
+  }
+ }
+ return count;
 }
 async function load(path,fallback){try{return JSON.parse(await readFile(path,'utf8'));}catch(e){if(e.code==='ENOENT')return fallback;throw e;}}
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
@@ -59,19 +88,9 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   let externalPosts=0;
   if(live){
    await client.health();
-   // Count the known scheduled and recently published account posts, including comments.
-   // Double counting our posts is intentional: it errs toward fewer submissions.
-   const now=Date.now();
-   for(const state of ['scheduled','published']){
-    const result=await client.list(state);
-    if(!Array.isArray(result.posts)||result.posts.length>=50||result.next_page||result.has_more)throw Error('Provider history incomplete; cannot safely estimate capacity');
-    for(const p of result.posts){
-     const time=Date.parse(p.scheduled_at??p.published_at??p.created_at);
-     if(!Number.isFinite(time))throw Error('Provider history lacks timestamp');
-     if(p.account_id===ACCOUNT.id&&time>=now-DAY)externalPosts+=1+(Array.isArray(p.comments)?p.comments.length:24);
-    }
-   }
+   externalPosts=await providerCapacity(client);
+
   }
-  console.log(JSON.stringify(await scheduleOne({client,queue,ledger,persist:data=>saveAtomic(dir+'/ledger.json',data),externalPosts,live})));
+  console.log(JSON.stringify(await scheduleOne({client,queue,ledger,persist:data=>saveAtomic(dir+'/ledger.json',data),externalPosts,live,maxPosts:Number(process.env.KLIEG_DAILY_MAX||DEFAULT_POSTS)})));
  }finally{await rmdir(lock);}
 }

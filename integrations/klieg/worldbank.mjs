@@ -14,6 +14,17 @@ export const INDICATORS=Object.freeze({
  'SP.DYN.TFRT.IN':{title:'Total fertility rate',unit:'births per woman',format:n=>n.toFixed(2),valid:n=>n>=0},
  'IT.NET.BBND.P2':{title:'Fixed broadband subscriptions per 100 people',unit:'subscriptions per 100 people',format:n=>n.toFixed(1),valid:n=>n>=0},
  'EG.ELC.ACCS.ZS':{title:'Access to electricity',unit:'% of population',format:n=>n.toFixed(1)+'%',valid:n=>n>=0&&n<=100},
+ 'IS.AIR.PSGR':{title:'Air transport passengers carried',unit:'passengers of registered airlines, not destination visitors',format:n=>(n/1e6).toFixed(1)+'M',valid:n=>n>=0},
+ 'PA.NUS.PPPC.RF':{title:'Price level ratio',unit:'PPP conversion factor (GDP) to market exchange rate; not a cost-of-living index',format:n=>n.toFixed(2),valid:n=>n>0},
+ 'NE.CON.PRVT.PC.KD':{title:'Household consumption per person',unit:'households and NPISHs, constant 2015 USD',format:n=>'$'+Math.round(n).toLocaleString('en-US'),valid:n=>n>=0},
+ 'SL.EMP.SELF.ZS':{title:'Self-employed workers',unit:'% of total employment, modeled ILO estimate',format:n=>n.toFixed(1)+'%',valid:n=>n>=0&&n<=100},
+ 'SP.POP.65UP.TO.ZS':{title:'Population aged 65+',unit:'% of population',format:n=>n.toFixed(1)+'%',valid:n=>n>=0&&n<=100},
+ 'EN.POP.DNST':{title:'Population density',unit:'people per sq km of land area',format:n=>Math.round(n).toLocaleString('en-US'),valid:n=>n>=0},
+ 'AG.LND.TOTL.K2':{title:'Land area',unit:'square km',format:n=>Math.round(n).toLocaleString('en-US')+' km²',valid:n=>n>=0},
+ 'TX.VAL.TECH.CD':{title:'High-tech exports',unit:'current USD',format:n=>'$'+(n/1e9).toFixed(1)+'B',valid:n=>n>=0},
+ 'SP.RUR.TOTL.ZS':{title:'Rural population',unit:'% of total population; national definitions',format:n=>n.toFixed(1)+'%',valid:n=>n>=0&&n<=100},
+ 'BX.TRF.PWKR.CD.DT':{title:'Personal remittances received',unit:'current USD',format:n=>'$'+(n/1e9).toFixed(2)+'B',valid:n=>n>=0},
+ 'SL.TLF.CACT.ZS':{title:'Labour force participation age 15+',unit:'% of population age 15+, modeled ILO estimate',format:n=>n.toFixed(1)+'%',valid:n=>n>=0&&n<=100},
  'EG.ELC.RNEW.ZS':{title:'Largest renewable electricity share',unit:'% of total electricity output',format:n=>n.toFixed(1)+'%',valid:n=>n>=0&&n<=100}
 });
 async function fetchPage(path,fetcher){

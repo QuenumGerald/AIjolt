@@ -34,3 +34,11 @@ test('provider queued is not published, exactly one request with native replies'
  const result=await scheduleOne({client:{prepare:async(text,opts)=>{assert.equal(text,q.candidates[0].posts[0]);assert.deepEqual(opts.thread,q.candidates[0].posts.slice(1));return {state:'scheduled',id:'test'};}},queue:q,ledger,persist:async()=>{},now:+now,live:true});
  assert.equal(result.status,'queued_not_published');assert.equal(ledger.entries[0].providerId,'test');
 });
+test('provider pagination counts each thread reply, validates totals and date range',async()=>{
+ const {providerCapacity,ACCOUNT}=await import('./schedule.mjs');
+ let calls=0;
+ const row=i=>({id:'id'+i,account_id:ACCOUNT.id,scheduled_at:now.toISOString(),comments:[{},{}]});
+ const client={request:async(path,{params})=>{calls++;assert.ok(params.from&&params.to);return params.state==='scheduled'?{total:2,posts:[row(params.page)]}:{total:0,posts:[]};}};
+ assert.equal(await providerCapacity(client,{now:+now}),6);assert.equal(calls,3);
+ await assert.rejects(providerCapacity({request:async()=>({total:2,posts:[row(0)]})},{now:+now}),/Duplicate/);
+});
