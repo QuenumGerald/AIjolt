@@ -1,4 +1,5 @@
 import {makeRanking,INDICATORS} from './worldbank.mjs';
+import {pickForValidation} from './catalog.mjs';
 import {splitRanking} from './thread.mjs';
 import {pathToFileURL} from 'node:url';
 import {writeFile,rename,readFile} from 'node:fs/promises';
@@ -52,19 +53,32 @@ export function renderVerified(topic,r,hook='ranking'){
     licenseUrl:'https://creativecommons.org/licenses/by/4.0/',iso2ByIso3:r.iso2ByIso3,format:spec.format,valid:spec.valid});
 }
 
-export async function collect({rank=makeRanking,now=new Date(),excluded=[],maxTopics=25}={}){
+export function inspectCatalog(catalog,{history=[],now=new Date()}={}){
+ if(!catalog||catalog.schema!==1||!Array.isArray(catalog.topics))return {ordered:EDITORIAL, mapped:new Map(),metadataCandidates:0};
+ // Catalogue is a research reserve only. Map exact, known dataset IDs to an
+ // independently tested registry. Never dereference a candidate-supplied URL.
+ const approved=catalog.topics.filter(c=>c.source?.provider==='worldbank'&&
+  c.source.url==='https://data.worldbank.org/indicator/'+c.source.id&&
+  EDITORIAL.some(t=>t.indicator===c.source.id)&&['metadata_verified','coverage_verified'].includes(c.status));
+ const mapped=new Map(approved.map(c=>[c.source.id,c]));
+ const selected=pickForValidation({topics:approved.map(c=>({...c,status:'metadata_verified'}))},{history,now,limit:Math.min(100,approved.length)});
+ const prioritized=selected.map(c=>EDITORIAL.find(t=>t.indicator===c.source.id));
+ return {ordered:[...prioritized,...EDITORIAL.filter(t=>!mapped.has(t.indicator))],mapped,metadataCandidates:catalog.topics.length};
+}
+export async function collect({rank=makeRanking,now=new Date(),excluded=[],history=[],catalog,maxTopics=25}={}){
  const candidates=[], rejected=[];
- for(const topic of EDITORIAL.filter(x=>!excluded.includes(x.indicator)).slice(0,maxTopics)){
+ const {ordered,mapped,metadataCandidates}=inspectCatalog(catalog,{history,now});
+ for(const topic of ordered.filter(x=>!excluded.includes(x.indicator)).slice(0,maxTopics)){
   for(const year of topic.years)try{
    const r=await rank({indicator:topic.indicator,year,count:20});
    const spec=INDICATORS[topic.indicator];
    // Reject top-20 boundary ties: a list limited to 20 must not hide an equal first-place group.
    if(r.ranked[0].value===r.ranked.at(-1).value)throw Error('All displayed values tie');
    const posts=renderVerified(topic,r);
-   candidates.push({id:r.id,topic:topic.indicator,verifiedAt:now.toISOString(),data:r,posts});break;
+   candidates.push({id:r.id,topic:topic.indicator,verifiedAt:now.toISOString(),data:r,posts,...(mapped.has(topic.indicator)?{catalogTopicKey:mapped.get(topic.indicator).topicKey,cooldownKey:mapped.get(topic.indicator).cooldownKey}: {})});break;
   }catch(e){rejected.push({topic:topic.indicator,year,reason:e.message});}
  }
- return {schema:1,verifiedAt:now.toISOString(),candidates,rejected};
+ return {schema:1,verifiedAt:now.toISOString(),candidates,rejected,catalog:{metadataCandidates,mappedAdapters:mapped.size,verifiedThreads:candidates.length}};
 }
 export async function orderWithLuna(queue,{key,fetcher=globalThis.fetch}={}){
  if(!key||!queue.candidates.length)return queue;
@@ -82,9 +96,10 @@ export async function saveAtomic(path,data){
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const [path,ledgerPath]=process.argv.slice(2);if(!path)throw Error('Queue path required');
- let excluded=[];
- if(ledgerPath)try{const ledger=JSON.parse(await readFile(ledgerPath,'utf8'));if(ledger.entries.some(e=>['reserved','ambiguous'].includes(e.state)))throw Error('Unresolved prior attempt; refresh paused');excluded=ledger.entries.filter(e=>Date.now()-Date.parse(e.at)<90*86400000).map(e=>e.topic);}catch(e){if(e.code!=='ENOENT')throw e;}
- let queue=await collect({excluded});
+ let excluded=[],history=[];
+ if(ledgerPath)try{const ledger=JSON.parse(await readFile(ledgerPath,'utf8'));if(ledger.entries.some(e=>['reserved','ambiguous'].includes(e.state)))throw Error('Unresolved prior attempt; refresh paused');history=ledger.entries;excluded=ledger.entries.filter(e=>Date.now()-Date.parse(e.at)<90*86400000).map(e=>e.topic);}catch(e){if(e.code!=='ENOENT')throw e;}
+ const catalog=JSON.parse(await readFile(new URL('./catalog/topics.json',import.meta.url),'utf8'));
+ let queue=await collect({excluded,history,catalog});
  if(process.env.KLIEG_GMI_KEY_FILE)try{queue=await orderWithLuna(queue,{key:(await readFile(process.env.KLIEG_GMI_KEY_FILE,'utf8')).trim()});}catch(e){console.error('Editorial ordering unavailable; retaining verified order:',e.message);}
  await saveAtomic(path,queue);console.log(JSON.stringify({verified:queue.candidates.map(c=>({topic:c.topic,year:c.data.year,posts:c.posts.length})),rejected:queue.rejected}));
 }

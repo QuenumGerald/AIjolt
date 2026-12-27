@@ -48,3 +48,17 @@ test('dated provider response total null is complete, not paginated',async()=>{
  const client={request:async(path,{params})=>{calls++;assert.equal(params.page,0);return {total:null,posts:params.state==='published'?[{id:'p',account_id:ACCOUNT.id,scheduled_at:now.toISOString(),comments:[]}]:[]};}};
  assert.equal(await providerCapacity(client,{now:+now}),1);assert.equal(calls,2);
 });
+test('catalog metadata cannot become publishable without exact approved adapter and fresh coverage',async()=>{
+ const catalog={schema:1,topics:[
+  {topicKey:'worldbank:IT.CEL.SETS.P2',cooldownKey:'mobile',category:'technology',status:'metadata_verified',source:{provider:'worldbank',id:'IT.CEL.SETS.P2',url:'https://data.worldbank.org/indicator/IT.CEL.SETS.P2'}},
+  {topicKey:'unsupported',status:'metadata_verified',category:'money',source:{provider:'worldbank',id:'NOT-APPROVED',url:'https://data.worldbank.org/indicator/NOT-APPROVED'}},
+  {topicKey:'malicious-url',status:'metadata_verified',category:'money',source:{provider:'worldbank',id:'NY.GDP.PCAP.PP.CD',url:'https://evil.example/'}}
+ ]};
+ const calls=[];
+ const rank=async p=>{calls.push(p.indicator);return fakeRank(p);};
+ const q=await collect({catalog,rank,maxTopics:1,now});
+ assert.deepEqual(calls,['IT.CEL.SETS.P2']);assert.equal(q.catalog.metadataCandidates,3);assert.equal(q.catalog.mappedAdapters,1);assert.equal(q.catalog.verifiedThreads,1);
+ assert.equal(q.candidates[0].cooldownKey,'mobile');
+ const second=await collect({catalog,rank,maxTopics:1,now,history:[{cooldownKey:'mobile',at:now.toISOString()}]});
+ assert.notEqual(second.candidates[0].topic,'IT.CEL.SETS.P2');
+});

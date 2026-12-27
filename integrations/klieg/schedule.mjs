@@ -20,7 +20,7 @@ export function makePlan(queue,ledger,{now=Date.now(),externalPosts=0,maxPosts=D
  const used=recent.reduce((n,e)=>n+e.count,0)+externalPosts;
  const planned=queue.candidates.find(c=>{
   const age=now-Date.parse(c.verifiedAt);
-  return age>=0&&age<=DAY*7&&Array.isArray(c.posts)&&c.posts.length>=2&&c.posts.length<=25&&used+c.posts.length<=maxPosts&&!ledger.entries.some(e=>now-Date.parse(e.at)<RECENT&&(e.topic===c.topic||e.id===c.id));
+  return age>=0&&age<=DAY*7&&Array.isArray(c.posts)&&c.posts.length>=2&&c.posts.length<=25&&used+c.posts.length<=maxPosts&&!ledger.entries.some(e=>now-Date.parse(e.at)<RECENT&&(e.topic===c.topic||e.id===c.id||(c.cooldownKey&&e.cooldownKey===c.cooldownKey)));
  });
  if(!planned)return null;
  // Reconstruct from the actual source record; never trust generated queue text.
@@ -35,7 +35,7 @@ export async function scheduleOne({client,queue,ledger,persist,now=Date.now(),ex
  const plan=makePlan(queue,ledger,{now,externalPosts,maxPosts});
  if(!plan)return {status:'no_fresh_verified_content_or_capacity'};
  if(!live)return {status:'preview',topic:plan.topic,count:plan.posts.length,at:plan.at};
- const entry={id:plan.id,topic:plan.topic,at:plan.at,count:plan.posts.length,state:'reserved',evidence:{source:plan.data.source,year:plan.data.year,indicator:plan.data.indicator,coverage:plan.data.coverage,ranked:plan.data.ranked,hook:plan.hook??'ranking',verifiedAt:plan.verifiedAt}};
+ const entry={id:plan.id,topic:plan.topic,at:plan.at,count:plan.posts.length,state:'reserved',...(plan.cooldownKey?{cooldownKey:plan.cooldownKey}:{}),evidence:{source:plan.data.source,year:plan.data.year,indicator:plan.data.indicator,coverage:plan.data.coverage,ranked:plan.data.ranked,hook:plan.hook??'ranking',verifiedAt:plan.verifiedAt}};
  ledger.entries.push(entry);await persist(ledger);
  try{
   const post=await client.prepare(plan.posts[0],{mode:'schedule',at:plan.at,thread:plan.posts.slice(1)});
