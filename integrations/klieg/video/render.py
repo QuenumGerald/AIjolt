@@ -26,7 +26,7 @@ for c in set(c for y in years for c in rank[y][:12]):
  if bb:flags[c]=im.crop(bb).resize((33,25),Image.Resampling.LANCZOS)
 start,end=years[0],years[-1];lead0,lead1=rank[start][0],rank[end][0];secondary=rank[end][1]
 story=data.get('story')
-if not reveal and data.get('renderVersion')==2:
+if not reveal and data.get('renderVersion',0)>=2:
  if not story or story.get('type') not in ('lead-change','comeback') or story.get('id') not in entities:raise ValueError('Validated race story required')
 if story and story.get('type')=='comeback':
  climber=story['id'];highlight={lead1:RED,climber:ORANGE}
@@ -49,6 +49,18 @@ def fit_text(text,size,width,serif=False,bold=True,minimum=12):
  while size>minimum and font(size,bold,serif).getlength(text)>width:size-=1
  return font(size,bold,serif)
 def fit(draw,text,size,width,serif=False,bold=True,minimum=12):return fit_text(text,size,width,serif,bold,minimum)
+# A minimum-size label still must fit its column. The full entity name stays
+# in source JSON and the final story; only the narrow chart label is shortened.
+@lru_cache(maxsize=16384)
+def chart_label(label,width):
+ aliases={'St. Vincent and the Grenadines':'St Vincent & Gren.','Bahamas, The':'Bahamas','Gambia, The':'Gambia','St. Kitts and Nevis':'St Kitts & Nevis','Micronesia, Fed. Sts.':'Micronesia','Virgin Islands (U.S.)':'US Virgin Is.','British Virgin Islands':'British Virgin Is.','Turks and Caicos Islands':'Turks & Caicos','Congo, Dem. Rep.':'DR Congo','Congo, Rep.':'Congo'}
+ label=aliases.get(label,label)
+ f=fit_text(label,21,width)
+ if f.getlength(label)<=width:return label,f
+ original=label
+ while label and f.getlength(label+'…')>width:label=label[:-1]
+ return (label.rstrip()+'…' if label else original[:1]),f
+
 base=Image.new('RGB',(W,H),PAPER);d=ImageDraw.Draw(base)
 title=data['title'];d.text((30,23),title,font=fit(d,title,33,660,True),fill=INK)
 sub=f"{data['metric']}, {start}" if reveal else f"{data['metric']}, {start}–{end}";d.text((31,72),sub,font=fit(d,sub,18,660,bold=False),fill=MUTED)
@@ -65,7 +77,7 @@ def reveal_frame(i):
    d.text((30,yy+7),f'{idx+1:02d}',font=font(16,True),fill=MUTED);d.line((72,yy+19,580,yy+19),fill=LINE,width=1);continue
   x=bx+max(2,round(barw*v/maxv*smooth(amount)));fill=ORANGE if idx==0 else OTHER;d.rectangle((bx,yy+4,x,yy+35),fill=fill)
   if c in flags:im.paste(flags[c],(30,yy+6),flags[c]);d=ImageDraw.Draw(im)
-  label=entities[c]['name'];lx=72 if c in flags else 30;d.text((lx,yy+7),label,font=fit(d,label,21,bx-lx-8),fill=INK)
+  lx=72 if c in flags else 30;label,label_font=chart_label(entities[c]['name'],bx-lx-8);d.text((lx,yy+7),label,font=label_font,fill=INK)
   vtext=entities[c].get('label',fmt(v));d.text((x+10,yy+7),vtext,font=fit(d,vtext,20,690-x-10),fill=INK)
  winner=full[0];line='Can you guess number one?' if step<9.3 else f'Number one: {entities[winner]["name"]}';detail='The answer is at the end.' if step<9.3 else entities[winner].get('label',fmt(values[start][winner]));d.rectangle((30,719,34,779),fill=ORANGE);d.text((46,716),line,font=fit(d,line,23,640,True),fill=INK);d.text((46,754),detail,font=fit(d,detail,18,640,bold=False),fill=MUTED);d.rectangle((30,800,690,803),fill=LINE);d.rectangle((30,800,30+max(2,round(660*prog)),803),fill=INK);return im
 
@@ -84,7 +96,7 @@ def frame(i):
   if yy+34>693:continue
   x=bx+max(2,round(barw*v/maxv));fill=highlight.get(c,OTHER);d.rectangle((bx,yy+4,x,yy+35),fill=fill)
   if c in flags:im.paste(flags[c],(30,yy+6),flags[c]);d=ImageDraw.Draw(im)
-  label=entities[c]['name'];lx=72 if c in flags else 30;d.text((lx,yy+7),label,font=fit(d,label,21,bx-lx-8),fill=INK)
+  lx=72 if c in flags else 30;label,label_font=chart_label(entities[c]['name'],bx-lx-8);d.text((lx,yy+7),label,font=label_font,fill=INK)
   vtext=fmt(v);d.text((x+10,yy+7),vtext,font=fit(d,vtext,20,690-x-10),fill=INK)
  leader=max(vals,key=vals.get);runner=sorted(vals,key=vals.get,reverse=True)[1];leadername=entities[leader]['name'];runnername=entities[runner]['name'];accent=highlight.get(leader,OTHER)
  if prog<1:

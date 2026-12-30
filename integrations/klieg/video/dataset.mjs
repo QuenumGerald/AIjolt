@@ -5,7 +5,7 @@ import {pathToFileURL,fileURLToPath} from 'node:url';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 const exec=promisify(execFile), BASE='https://api.worldbank.org/v2', DAY=86400000;
-export const RENDER_VERSION=2;
+export const RENDER_VERSION=3;
 const CANDIDATE_TTL=7*DAY, MAX_QUEUE=10;
 export const TOPICS=Object.freeze([
  ['SP.POP.TOTL','World’s most populous countries','Population','count',1960,2025],
@@ -58,7 +58,7 @@ export const TOPICS=Object.freeze([
  ["EG.ELC.RNWX.KH", "Which countries produce most non-hydro renewable electricity?", "Renewable electricity excluding hydro, kWh", "count", 1990, 2025],
  ["SH.XPD.OOPC.CH.ZS", "Where do households pay the highest share of healthcare costs?", "Out-of-pocket share of current health expenditure", "percent", 2000, 2025],
  ["SP.POP.1564.TO.ZS", "Where is the highest share of working-age people?", "Share of population aged 15–64", "percent", 1960, 2025],
- ["SM.POP.RHCR.EA", "Which countries host the most UNHCR refugees?", "Refugees supported by UNHCR by country of asylum", "count", 1990, 2025],
+ ["SM.POP.RHCR.EA", "Which countries host the most UNHCR refugees?", "Refugees under UNHCR mandate by country of asylum", "count", 1990, 2025],
 ].map(([id,title,metric,format,start,end])=>({id,title,metric,format,start,end})));
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 async function wb(path,params,fetcher){let url=new URL(BASE+path);for(const [k,v] of Object.entries({format:'json',per_page:20000,...params}))url.searchParams.set(k,String(v));const r=await fetcher(url,{signal:AbortSignal.timeout(45_000),redirect:'error'});if(!r.ok)throw Error('World Bank HTTP '+r.status);const [meta,rows]=await r.json();if(!Array.isArray(rows)||Number(meta.pages)!==1||Number(meta.total)!==rows.length)throw Error('Incomplete source');return rows;}
