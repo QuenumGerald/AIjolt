@@ -24,7 +24,17 @@ for c in set(c for y in years for c in rank[y][:12]):
  emoji=''.join(chr(0x1f1e6+ord(k)-65) for k in iso)
  im=Image.new('RGBA',(170,150));ImageDraw.Draw(im).text((0,0),emoji,font=ImageFont.truetype(E,109),embedded_color=True);bb=im.getbbox()
  if bb:flags[c]=im.crop(bb).resize((33,25),Image.Resampling.LANCZOS)
-start,end=years[0],years[-1];lead0,lead1=rank[start][0],rank[end][0];secondary=rank[end][1];climber=max(rank[end][:3],key=lambda c:rank[start].index(c)-rank[end].index(c));climb=rank[start].index(climber)-rank[end].index(climber);highlight={lead0:RED,lead1:ORANGE} if lead0!=lead1 else {lead1:RED,climber:ORANGE} if climb>=5 else {lead1:ORANGE,secondary:RED}
+start,end=years[0],years[-1];lead0,lead1=rank[start][0],rank[end][0];secondary=rank[end][1]
+story=data.get('story')
+if not reveal and data.get('renderVersion')==2:
+ if not story or story.get('type') not in ('lead-change','comeback') or story.get('id') not in entities:raise ValueError('Validated race story required')
+if story and story.get('type')=='comeback':
+ climber=story['id'];highlight={lead1:RED,climber:ORANGE}
+elif story and story.get('type')=='lead-change':
+ highlight={story['from']:RED,story['id']:ORANGE}
+else:
+ highlight={lead0:RED,lead1:ORANGE} if lead0!=lead1 else {lead1:ORANGE,secondary:RED}
+
 def fmt(v):
  form=data['format'];prefix='$' if form in ('usd','intl') else ''
  if form=='percent':return f'{v:.1f}%'
@@ -77,10 +87,17 @@ def frame(i):
   label=entities[c]['name'];lx=72 if c in flags else 30;d.text((lx,yy+7),label,font=fit(d,label,21,bx-lx-8),fill=INK)
   vtext=fmt(v);d.text((x+10,yy+7),vtext,font=fit(d,vtext,20,690-x-10),fill=INK)
  leader=max(vals,key=vals.get);runner=sorted(vals,key=vals.get,reverse=True)[1];leadername=entities[leader]['name'];runnername=entities[runner]['name'];accent=highlight.get(leader,OTHER)
- if prog<.87:
-  line='Who will climb the furthest?' if lead0==lead1 and climb>=5 else 'Who will finish on top?';detail=f'{leadername} leads in {show}.'
+ if prog<1:
+  line='Who will climb into the top three?' if story and story['type']=='comeback' else 'Who will finish on top?'
+  # The animation interpolates values, not additional observations. Avoid
+  # claiming the interim interpolated leader was the exact annual leader.
+  detail='Watch how the rankings change.'
+ elif story and story['type']=='comeback':
+  line=f'{entities[story["id"]]["name"]} climbs to #{story["to"]}.'
+  detail=f'Rank {story["from"]} → {story["to"]}.'
  else:
-  line=f'{entities[climber]["name"]} makes the biggest climb.' if lead0==lead1 and climb>=5 else f'{leadername} takes the lead.' if lead0!=lead1 else f'{leadername} remains on top.';detail=f'Rank {rank[start].index(climber)+1} → {rank[end].index(climber)+1}.' if lead0==lead1 and climb>=5 else f'{fmt(vals[leader])} vs {fmt(vals[runner])} for {runnername}.'
+  line=f'{leadername} finishes on top.'
+  detail=f'{fmt(vals[leader])} vs {fmt(vals[runner])} for {runnername}.'
  d.rectangle((30,719,34,779),fill=accent);d.text((46,716),line,font=fit(d,line,23,640,True),fill=INK);d.text((46,754),detail,font=fit(d,detail,18,640,bold=False),fill=MUTED)
  d.rectangle((30,800,690,803),fill=LINE);d.rectangle((30,800,30+max(2,round(660*prog)),803),fill=INK)
  return im
