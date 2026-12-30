@@ -44,7 +44,7 @@ export const TOPICS=Object.freeze([
  ["EG.USE.PCAP.KG.OE", "Which countries use the most energy per person?", "Energy use, kg oil equivalent per capita", "decimal", 1990, 2025],
  ["BX.GSR.CCIS.CD", "The world's largest ICT service exporters", "ICT service exports, balance of payments, USD", "usd", 1990, 2025],
  ["IC.BUS.NREG", "Which countries register the most new companies?", "New businesses registered", "count", 2006, 2025],
- ["ER.FSH.AQUA.MT", "Which countries farm the most fish?", "Aquaculture production, metric tonnes", "count", 1960, 2025],
+ ["ER.FSH.AQUA.MT", "Which economies lead in aquaculture?", "Aquaculture production, metric tonnes", "count", 1960, 2025],
  ["ER.FSH.CAPT.MT", "Which countries catch the most fish?", "Capture fisheries production, metric tonnes", "count", 1960, 2025],
  ["ER.FSH.PROD.MT", "The world's biggest fishing economies", "Total fisheries production, metric tonnes", "count", 1960, 2025],
  ["AG.LND.CREL.HA", "Where is the most land devoted to cereals?", "Land under cereal production, hectares", "count", 1961, 2025],
@@ -159,7 +159,7 @@ export async function reusableCandidate(dir,c,{now=new Date(),verify=verifyMedia
  const paths=mediaPaths(dir,c.id);
  const d=raceEvidence(JSON.parse(await readFile(paths.input,'utf8')));
  const age=now-Date.parse(d.verifiedAt);
- if(c.topic!==d.topic||c.verifiedAt!==d.verifiedAt||c.caption!==videoCaption(d)||!Number.isFinite(age)||age<0||age>CANDIDATE_TTL)throw Error('Stale or mismatched video candidate');
+ if(c.id!==d.id||c.topic!==d.topic||c.verifiedAt!==d.verifiedAt||c.caption!==videoCaption(d)||!Number.isFinite(age)||age<0||age>CANDIDATE_TTL)throw Error('Stale or mismatched video candidate');
  await verify(paths.mp4);return item(d,paths);
 }
 const isPermanent=(reason)=>/Insufficient historical coverage|No sufficiently complete historical interval|No meaningful leader change or top-three comeback/.test(reason);
@@ -203,7 +203,7 @@ export async function makeBatch(dir,{key,ledger={entries:[]},existing,limit=10,r
      let video;
      // Same source observations + same renderer version = same asset.
      // Reverify rather than paying for a duplicate render after freshness expires.
-     try{raceEvidence(JSON.parse(await readFile(paths.input,'utf8')));await verify(paths.mp4);await atomicJSON(paths.input,data);video=item(data,paths);cached.push(topic.id);}
+     try{const prior=raceEvidence(JSON.parse(await readFile(paths.input,'utf8')));if(prior.id!==data.id)throw Error('Cached evidence ID mismatch');await verify(paths.mp4);await atomicJSON(paths.input,data);video=item(data,paths);cached.push(topic.id);}
      catch{video=await render(data,dir,{verify});newlyRendered.push(topic.id);}
      output.push(video);excluded.add(topic.id);
      await atomicJSON(join(dir,'video-queue.json'),state());

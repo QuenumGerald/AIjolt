@@ -66,3 +66,12 @@ test('manual one-topic run keeps other queued videos',async()=>{
   assert.equal(r2.candidates.length,2);assert.equal(r2.candidates[0].id,r.candidates[0].id);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+test('candidate rejects evidence stored under a different asset ID',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'klieg-test-'));
+ try{
+  const a=prepareRace(fixture(TOPICS[0])),b=prepareRace(fixture(TOPICS.find(t=>t.id==='SP.URB.TOTL')));
+  const candidate=await render(a,dir);
+  await atomicJSON(candidate.input,b);
+  await assert.rejects(reusableCandidate(dir,{...candidate,topic:b.topic,caption:videoCaption(b)},{now:testNow,verify}),/mismatched/);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
