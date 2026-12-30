@@ -29,6 +29,8 @@ const digital=[
  ['gaming','I_IUPDG','playing or downloading games'],
  ['professional','I_IUPNET','professional social network use'],
 ].map(([key,code,label])=>({indicator:'EU.digital.'+key,dataset:'isoc_ci_ac_i',filters:{freq:'A',indic_is:code,unit:'PC_IND',ind_type:'IND_TOTAL'},title:'20 EU countries: '+label,years:[2025,2024],unit:'% of individuals aged 16–74',format:n=>n.toFixed(1)+'%',valid:n=>n>=0&&n<=100}));
+const delta=Math.max(0,new Date().getUTCFullYear()-2026);
+const rollingYears=years=>Array.from(new Set([...years.map(y=>y+delta),...years]));
 export const EURO_TOPICS=Object.freeze([
  {indicator:'EU.wage.net-pps',dataset:'earn_nt_net',filters:{freq:'A',currency:'PPS',estruct:'NET',ecase:'P1_NCH_AW100'},title:'Where does an average net salary buy the most in the EU? (Top 20)',years:[2025,2024],unit:'PPS, single childless worker earning national avg; not cash',format:n=>Math.round(n).toLocaleString('en-US')+' PPS',valid:n=>n>=0},
  {indicator:'EU.wage.net-eur',dataset:'earn_nt_net',filters:{freq:'A',currency:'EUR',estruct:'NET',ecase:'P1_NCH_AW100'},title:'20 EU countries: annual net pay for an average earner',years:[2025,2024],unit:'EUR, single worker without children; modeled net earnings',format:n=>'€'+Math.round(n).toLocaleString('en-US'),valid:n=>n>=0},
@@ -38,7 +40,7 @@ export const EURO_TOPICS=Object.freeze([
  ...moneySpecs,
  {indicator:'EU.travel.foreign-nights',dataset:'tour_occ_ninat',filters:{freq:'A',c_resid:'FOR',unit:'NR',nace_r2:'I551-I553'},title:'20 EU destinations by foreign visitors’ accommodation nights',yearScope:'EU27',years:[2025,2024],unit:'nights, not people; commercial accommodation',format:n=>(n/1e6).toFixed(2)+'M',valid:n=>n>=0},
  {indicator:'EU.travel.domestic-nights',dataset:'tour_occ_ninat',filters:{freq:'A',c_resid:'DOM',unit:'NR',nace_r2:'I551-I553'},title:'20 EU countries where residents spent most accommodation nights',yearScope:'EU27',years:[2025,2024],unit:'domestic nights, commercial accommodation',format:n=>(n/1e6).toFixed(2)+'M',valid:n=>n>=0},
-]);
+].map(topic=>({...topic,years:rollingYears(topic.years)})));
 export function euroSpec(id){return EURO_TOPICS.find(x=>x.indicator===id);}
 export function euroSource(t,year){return BASE+t.dataset+'?'+new URLSearchParams({lang:'en',time:String(year),...t.filters}).toString();}
 const cache=new Map();

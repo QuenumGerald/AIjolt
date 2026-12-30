@@ -6,6 +6,14 @@ import {pickForValidation} from './catalog.mjs';
 import {splitRanking} from './thread.mjs';
 import {pathToFileURL} from 'node:url';
 import {writeFile,rename,readFile} from 'node:fs/promises';
+const DAY=86400000;
+const LOOKBACK=90*DAY;
+const MAX_EVIDENCE_AGE=7*DAY;
+const REFERENCE_YEAR=2026;
+const editorialYear=new Date().getUTCFullYear();
+// Source adapters use the previous completed reporting year, not a forever
+// fixed 2025. Keep older fallback years, while never claiming current completeness.
+const rollingYears=years=>Array.from(new Set([...years.map(y=>y+Math.max(0,editorialYear-REFERENCE_YEAR)),...years]));
 const EDITORIAL=Object.freeze([
  {indicator:'NY.GDP.PCAP.PP.CD',years:[2025,2024],title:'20 economies by GDP per person (PPP, not salaries)'},
  {indicator:'IT.CEL.SETS.P2',years:[2025,2024],title:'20 economies with most mobile subscriptions per 100 people'},
@@ -25,8 +33,13 @@ const EDITORIAL=Object.freeze([
  {indicator:'BX.TRF.PWKR.CD.DT',years:[2025,2024,2023],title:'20 economies receiving most personal remittances'},
  {indicator:'SL.TLF.CACT.ZS',years:[2025,2024],title:'20 economies by labour force participation (15+)'},
  {indicator:'SP.DYN.TFRT.IN',years:[2025,2024,2023],title:'20 economies by births per woman'},
+ {indicator:'EN.MAM.THRD.NO',years:[2025,2024,2023,2022],title:'20 economies by threatened mammal species recorded'},
+ {indicator:'NY.GDP.PCAP.CD',years:[2025,2024],title:'20 economies by GDP per person (US dollars, not salaries)'},
+ {indicator:'EG.ELC.ACCS.ZS',years:[2025,2024,2023],title:'20 economies with greatest access to electricity'},
+ {indicator:'EG.ELC.RNEW.ZS',years:[2025,2024,2023],title:'20 economies by renewable electricity share'},
+ {indicator:'SP.RUR.TOTL.ZS',years:[2025,2024],title:'20 economies by rural population share'},
  ...EURO_TOPICS,...CENSUS_TOPICS,...NASA_TOPICS,
-]);
+].map(topic=>INDICATORS[topic.indicator]?{...topic,years:rollingYears(topic.years)}:topic));
 export const topics=EDITORIAL;
 const QUESTIONS=Object.freeze({
  'NY.GDP.PCAP.PP.CD':'Which economies have the highest GDP per person after PPP adjustment?',
@@ -59,7 +72,7 @@ export function validTeaser(text){
 }
 export function renderVerified(topic,r,hook='ranking',teaser){
  const hooks=hookVariants(topic),wb=INDICATORS[topic.indicator],eu=euroSpec(topic.indicator),us=censusSpec(topic.indicator),nasa=nasaSpec(topic.indicator),spec=wb||eu||us||nasa;
- if(!spec||!r||r.indicator!==topic.indicator||!topic.years.includes(Number(r.year))||!(wb?[20,30].includes(r.ranked?.length):r.ranked?.length===20)||!Number.isSafeInteger(r.coverage?.observed)||!Number.isSafeInteger(r.coverage?.eligible)||r.coverage.observed>r.coverage.eligible)throw Error('Invalid evidence');
+ if(!spec||!r||r.indicator!==topic.indicator||!topic.years.includes(Number(r.year))||!(wb?[20,30].includes(r.ranked?.length):r.ranked?.length===20)||!Number.isSafeInteger(r.coverage?.observed)||!Number.isSafeInteger(r.coverage?.eligible)||r.coverage.observed<r.ranked.length||r.coverage.observed>r.coverage.eligible)throw Error('Invalid evidence');
  const expected=wb?'https://data.worldbank.org/indicator/'+topic.indicator:eu?euroSource(eu,r.year):us?CENSUS_SOURCE:NASA_SOURCE;
  if(r.source!==expected)throw Error('Unapproved source');
  if(wb&&r.coverage.observed<r.coverage.eligible*.65||eu&&(r.coverage.eligible!==27||r.coverage.observed<25)||us&&(r.coverage.observed!==50||r.coverage.eligible!==50)||nasa&&r.coverage.observed<r.coverage.eligible*.85)throw Error('Invalid evidence coverage');
@@ -86,24 +99,69 @@ export function inspectCatalog(catalog,{history=[],now=new Date()}={}){
   c.source.url==='https://data.worldbank.org/indicator/'+c.source.id&&
   EDITORIAL.some(t=>t.indicator===c.source.id)&&['metadata_verified','coverage_verified'].includes(c.status));
  const mapped=new Map(approved.map(c=>[c.source.id,c]));
- const selected=pickForValidation({topics:approved.map(c=>({...c,status:'metadata_verified'}))},{history,now,limit:Math.min(100,approved.length)});
+ const selected=pickForValidation({topics:[...mapped.values()].map(c=>({...c,status:'metadata_verified'}))},{history,now,limit:Math.min(100,approved.length)});
  const prioritized=selected.map(c=>EDITORIAL.find(t=>t.indicator===c.source.id));
  return {ordered:[...prioritized,...EDITORIAL.filter(t=>!mapped.has(t.indicator))],mapped,metadataCandidates:catalog.topics.length};
 }
-export async function collect({rank=makeRanking,now=new Date(),excluded=[],history=[],catalog,maxTopics=64}={}){
- const candidates=[], rejected=[];
- const {ordered,mapped,metadataCandidates}=inspectCatalog(catalog,{history,now});
- for(const topic of ordered.filter(x=>!excluded.includes(x.indicator)).slice(0,maxTopics)){
-  for(const year of topic.years)try{
-   const adapter=euroSpec(topic.indicator)?makeEuroRanking:censusSpec(topic.indicator)?makeCensusRanking:nasaSpec(topic.indicator)?makeNasaRanking:rank;
-   const r=await adapter({indicator:topic.indicator,year,count:INDICATORS[topic.indicator]?30:20});
-   const spec=INDICATORS[topic.indicator];
-   // Reject top-20 boundary ties: a list limited to 20 must not hide an equal first-place group.
-   if(r.ranked[0].value===r.ranked.at(-1).value)throw Error('All displayed values tie');
-   const posts=renderVerified(topic,r);
-   candidates.push({id:r.id,topic:topic.indicator,verifiedAt:now.toISOString(),data:r,posts,...(mapped.has(topic.indicator)?{catalogTopicKey:mapped.get(topic.indicator).topicKey,cooldownKey:mapped.get(topic.indicator).cooldownKey}: {})});break;
-  }catch(e){rejected.push({topic:topic.indicator,year,reason:e.message});}
+export function parseLedger(ledger,now=new Date()){
+ if(!Array.isArray(ledger?.entries))throw Error('Invalid ledger entries');
+ if(ledger.entries.some(e=>!e||typeof e.topic!=='string'||!Number.isFinite(Date.parse(e.at))))throw Error('Invalid ledger entry');
+ if(ledger.entries.some(e=>['reserved','ambiguous'].includes(e.state)))throw Error('Unresolved prior attempt; refresh paused');
+ return {history:ledger.entries,excluded:ledger.entries.filter(e=>+now-Date.parse(e.at)<LOOKBACK).map(e=>e.topic)};
+}
+function availableCandidate(c,{now,excluded,history}){
+ if(!c||typeof c.id!=='string'||!c.id||!c.data||c.id!==c.data.id||excluded.includes(c.topic))return false;
+ const age=+now-Date.parse(c.verifiedAt);
+ if(!Number.isFinite(age)||age<0||age>MAX_EVIDENCE_AGE)return false;
+ return !history.some(e=>+now-Date.parse(e.at)<LOOKBACK&&(e.topic===c.topic||e.id===c.id||(c.cooldownKey&&e.cooldownKey===c.cooldownKey)));
+}
+export function preserveVerified(queue,previous,{now=new Date(),excluded=[],history=[]}={}){
+ const byTopic=new Map(queue.candidates.map(c=>[c.topic,c]));
+ const retained=[];
+ for(const c of previous?.schema===1&&Array.isArray(previous.candidates)?previous.candidates:[]){
+  if(!availableCandidate(c,{now,excluded,history}))continue;
+  const topic=topics.find(t=>t.indicator===c.topic),fresh=byTopic.get(c.topic);
+  if(!topic||fresh&&Number(fresh.data.year)>=Number(c.data.year))continue;
+  // Rerender using trusted layout and existing evidence. Never bump its
+  // verification timestamp: fallback evidence expires after seven days.
+  try{
+   const posts=renderVerified(topic,c.data,'ranking');
+   byTopic.set(c.topic,{...c,hook:'ranking',teaser:undefined,posts});
+   retained.push(c.topic);
+  }catch{}
  }
+ const candidates=diversityOrder([...byTopic.values()]);
+ return {...queue,candidates,retained,catalog:{...queue.catalog,verifiedThreads:candidates.length}};
+}
+export async function collect({rank=makeRanking,now=new Date(),excluded=[],history=[],catalog,maxTopics=64,concurrency=3,deadlineMs=420000,adapters={}}={}){
+ if(!Number.isInteger(maxTopics)||maxTopics<1||maxTopics>100||!Number.isInteger(concurrency)||concurrency<1||concurrency>4||!Number.isFinite(deadlineMs)||deadlineMs<=0)throw Error('Invalid refresh limits');
+ const {ordered,mapped,metadataCandidates}=inspectCatalog(catalog,{history,now});
+ const selected=ordered.filter(x=>!excluded.includes(x.indicator)&&!history.some(e=>+now-Date.parse(e.at)<LOOKBACK&&(e.topic===x.indicator||(mapped.has(x.indicator)&&e.cooldownKey===mapped.get(x.indicator).cooldownKey)))).slice(0,maxTopics);
+ const results=Array(selected.length);
+ const deadline=Date.now()+deadlineMs;
+ let next=0;
+ async function worker(){
+  while(next<selected.length){
+   const index=next++,topic=selected[index],rejected=[];
+   let candidate;
+   for(const year of topic.years){
+    if(Date.now()>=deadline){rejected.push({topic:topic.indicator,year,reason:'Refresh time budget exhausted'});break;}
+    try{
+     const adapter=adapters[topic.indicator]||(euroSpec(topic.indicator)?makeEuroRanking:censusSpec(topic.indicator)?makeCensusRanking:nasaSpec(topic.indicator)?makeNasaRanking:rank);
+     const r=await adapter({indicator:topic.indicator,year,count:INDICATORS[topic.indicator]?30:20});
+     if(!r?.id||typeof r.id!=='string')throw Error('Missing evidence identifier');
+     if(r.ranked[0].value===r.ranked.at(-1).value)throw Error('All displayed values tie');
+     const posts=renderVerified(topic,r);
+     // No data, rank, date or metric ever comes from the editorial LLM.
+     candidate={id:r.id,topic:topic.indicator,verifiedAt:now.toISOString(),data:r,posts,...(mapped.has(topic.indicator)?{catalogTopicKey:mapped.get(topic.indicator).topicKey,cooldownKey:mapped.get(topic.indicator).cooldownKey}: {})};
+     break;
+    }catch(e){rejected.push({topic:topic.indicator,year,reason:e.message});}
+   }
+   results[index]={candidate,rejected};
+  }
+ }
+ await Promise.all(Array.from({length:Math.min(concurrency,selected.length)},worker));
+ const candidates=results.flatMap(x=>x.candidate?[x.candidate]:[]),rejected=results.flatMap(x=>x.rejected);
  return {schema:1,verifiedAt:now.toISOString(),candidates:diversityOrder(candidates),rejected,catalog:{metadataCandidates,mappedAdapters:mapped.size,verifiedThreads:candidates.length}};
 }
 export async function orderWithLuna(queue,{key,fetcher=globalThis.fetch}={}){
@@ -123,10 +181,20 @@ export async function saveAtomic(path,data){
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const [path,ledgerPath]=process.argv.slice(2);if(!path)throw Error('Queue path required');
- let excluded=[],history=[];
- if(ledgerPath)try{const ledger=JSON.parse(await readFile(ledgerPath,'utf8'));if(ledger.entries.some(e=>['reserved','ambiguous'].includes(e.state)))throw Error('Unresolved prior attempt; refresh paused');history=ledger.entries;excluded=ledger.entries.filter(e=>Date.now()-Date.parse(e.at)<90*86400000).map(e=>e.topic);}catch(e){if(e.code!=='ENOENT')throw e;}
+ const now=new Date();
+ let excluded=[],history=[],previous;
+ if(ledgerPath)try{({excluded,history}=parseLedger(JSON.parse(await readFile(ledgerPath,'utf8')),now));}catch(e){if(e.code!=='ENOENT')throw e;}
+ try{previous=JSON.parse(await readFile(path,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
  const catalog=JSON.parse(await readFile(new URL('./catalog/topics.json',import.meta.url),'utf8'));
- let queue=await collect({excluded,history,catalog});
- if(process.env.KLIEG_GMI_KEY_FILE)try{queue=await orderWithLuna(queue,{key:(await readFile(process.env.KLIEG_GMI_KEY_FILE,'utf8')).trim()});}catch(e){console.error('Editorial ordering unavailable; retaining verified order:',e.message);}
- await saveAtomic(path,queue);console.log(JSON.stringify({verified:queue.candidates.map(c=>({topic:c.topic,year:c.data.year,posts:c.posts.length})),rejected:queue.rejected}));
+ let queue=await collect({excluded,history,catalog,now});
+ const fresh=queue.candidates.length;
+ queue=preserveVerified(queue,previous,{now,excluded,history});
+ if(!queue.candidates.length)throw Error('No eligible fresh evidence; previous queue left unchanged');
+ if(fresh===0){
+  queue.verifiedAt=new Date(Math.max(...queue.candidates.map(c=>Date.parse(c.verifiedAt)))).toISOString();
+  console.error('No newly verified topics; retaining existing, unexpired evidence only');
+ }
+ if(fresh>0&&process.env.KLIEG_GMI_KEY_FILE)try{queue=await orderWithLuna(queue,{key:(await readFile(process.env.KLIEG_GMI_KEY_FILE,'utf8')).trim()});}catch(e){console.error('Editorial ordering unavailable; retaining verified order:',e.message);}
+ await saveAtomic(path,queue);console.log(JSON.stringify({fresh,retained:queue.retained,verified:queue.candidates.map(c=>({topic:c.topic,year:c.data.year,posts:c.posts.length,verifiedAt:c.verifiedAt})),rejected:queue.rejected}));
+ if(fresh===0)process.exitCode=1;
 }
