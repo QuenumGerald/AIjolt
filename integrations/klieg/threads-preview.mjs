@@ -1,6 +1,10 @@
 // Pure preview: no provider calls, scheduling, uploading or posting.
 import {renderVerified,topics} from './queue.mjs';
 import {videoCaption} from './video/dataset.mjs';
+import {INDICATORS} from './worldbank.mjs';
+import {euroSpec,euroSource} from './eurostat.mjs';
+import {censusSpec,CENSUS_SOURCE} from './census.mjs';
+import {nasaSpec} from './nasa.mjs';
 const MAX=500, MAX_PARTS=25, DAY=86400000;
 const rankLine=/^\d+\. /;
 function fresh(date,now){const age=now-Date.parse(date);return Number.isFinite(age)&&age>=0&&age<=7*DAY;}
@@ -14,13 +18,20 @@ export function threadsRankingParts(candidate,{now=Date.now()}={}){
  const rows=rankingPosts.flatMap(p=>p.split('\n').filter(l=>rankLine.test(l)));
  if(rows.length!==candidate.data.ranked.length)throw Error('Ranking row loss');
  const header=rankingPosts[0].split('\n').filter(l=>l.trim()&&!rankLine.test(l)&&l!=='Show more ↓').join('\n').replace(/ \(\d+\/\d+\)$/,'');
- // Keep actual row text/order and place references in their own final reply.
- const chunks=[];let current=header+'\n\n';
+ // Put the measurement definition next to the title, not in a source block.
+ // Keep credit only when required by the source; evidence remains unchanged.
+ const spec=INDICATORS[topic.indicator]||euroSpec(topic.indicator)||censusSpec(topic.indicator)||nasaSpec(topic.indicator);
+ const note=spec.unit;
+ const chunks=[];let current=header+(note?'\n'+note:'')+'\n\n';
  for(const row of rows){const combined=current+(current.endsWith('\n')?'':'\n')+row;
   if(combined.length>MAX-12){if(!current.split('\n').some(l=>rankLine.test(l)))throw Error('Cannot fit ranking row');chunks.push(current.trim());current='↳\n\n'+row;}else current=combined;}
  if(current.split('\n').some(l=>rankLine.test(l)))chunks.push(current.trim());
  const parts=chunks.map((p,i)=>p.replace(/^(.*?)(\n|$)/,(_,line,end)=>line+` (${i+1}/${chunks.length})`+end));
- parts.push(...original.filter(p=>!p.split('\n').some(l=>rankLine.test(l))));
+ const credits=original.filter(p=>!p.split('\n').some(l=>rankLine.test(l))).flatMap(p=>p.split('\n')).filter(l=>l.trim()&&l!==note);
+ // Eurostat requires acknowledgement, not its long API URL. All other
+ // required credits and license links remain exactly as verified.
+ if(euroSpec(topic.indicator)){if(!credits.includes('Eurostat'))throw Error('Missing Eurostat attribution');parts.push('Eurostat');}
+ else if(!censusSpec(topic.indicator)&&credits.length)parts.push(credits.join(' · '));
  if(parts.length>MAX_PARTS||!parts.every(validText))throw Error('Threads content exceeds limit');
  return parts;
 }
@@ -37,5 +48,16 @@ export function threadsDraftPayload(account,parts,{media}={}){
 }
 export function threadsVideoCaption(dataset,{now=Date.now()}={}){
  if(!fresh(dataset?.verifiedAt,now))throw Error('Missing or stale video evidence');
- const caption=videoCaption(dataset);if(!validText(caption))throw Error('Threads video caption exceeds limit');return caption;
+ // Validate first. Keep essential context (including interpolation and
+ // comparable-series scope), but shorten/omit optional source references.
+ const verified=videoCaption(dataset);
+ const split=verified.lastIndexOf(' Source: ');
+ if(split<0)throw Error('Missing caption evidence');
+ const main=verified.slice(0,split);
+ let credit=verified.slice(split+9);
+ if(censusSpec(dataset.topic)&&dataset.source.name==='US Census'&&dataset.source.url===CENSUS_SOURCE)credit='';
+ else if(euroSpec(dataset.topic)&&dataset.source.name==='Eurostat'&&dataset.mode==='reveal'&&dataset.source.url===euroSource(euroSpec(dataset.topic),dataset.series[0].year))credit='Eurostat';
+ else if(dataset.source.license==='CC BY 4.0')credit+=' · https://creativecommons.org/licenses/by/4.0/';
+ const caption=main+(credit?'\n\n'+credit:'');
+ if(!validText(caption))throw Error('Threads video caption exceeds limit');return caption;
 }
