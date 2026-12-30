@@ -1,0 +1,7 @@
+[Unit]
+Description=Plan ten distinct Klieg Threads posts daily
+[Timer]
+OnCalendar=*-*-* 06:00:00 Europe/Paris
+Persistent=false
+[Install]
+WantedBy=timers.target
