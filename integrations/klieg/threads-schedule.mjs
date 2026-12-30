@@ -118,7 +118,10 @@ export async function run({client,dir,live=false,tomorrow=false,now=Date.now(),p
    const media=assetPath?await upload(client,assetPath):undefined;
    if(media){entry.mediaId=media.id;await persist(ledger);}
    const {job_id}=await client.request('/posts/schedule',{method:'POST',body:schedulePayload(account,parts,slot.at,media)});
-   entry.jobId=job_id;await persist(ledger);await client.poll(job_id);
+   entry.jobId=job_id;await persist(ledger);
+   // Job completion can lose its one-shot payload. Never resubmit the POST;
+   // the exact provider record, if present, is authoritative.
+   try{await client.poll(job_id);}catch(e){console.error('Job result inconclusive; checking exact record:',e.message);}
    const p=await verifyScheduled(client,parts,slot.at,media);
    entry.providerId=p.id;entry.state='queued';await persist(ledger);outcomes.push({...entry});
   }catch(e){entry.state='ambiguous';await persist(ledger);throw Error('Threads schedule paused; reconcile before retry: '+e.message);}
