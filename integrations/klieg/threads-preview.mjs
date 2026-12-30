@@ -30,7 +30,7 @@ function checkAccount(account){
 }
 export function threadsDraftPayload(account,parts,{media}={}){
  const id=checkAccount(account);if(!Array.isArray(parts)||!parts.length||parts.length>MAX_PARTS||!parts.every(validText))throw Error('Invalid Threads content');
- if(media&&(parts.length!==1||media.type!=='video'||!/^[a-f0-9]{24}$/i.test(media.id)||!Array.isArray(media.thumbnails)||!media.thumbnails.length||media.validity?.threads?.video!==true))throw Error('Threads compatible media not verified');
+ if(media&&(parts.length!==1||media.type!=='video'||!/^[a-f0-9]{24}$/i.test(media.id)||!Array.isArray(media.thumbnails)||!media.thumbnails.length||(media.validity?.threads!==true&&media.validity?.threads?.video!==true)))throw Error('Threads compatible media not verified');
  const target={id,...(parts.length>1?{comments:parts.slice(1).map(text=>({text}))}:{})};
  const content={type:media?'video':'status',text:parts[0],...(media?{media:[{id:media.id,thumbnails:media.thumbnails,default_thumbnail:0}]}:{})};
  return {bulk:{state:'draft',posts:[{networks:{threads:content},accounts:[target]}]}};
