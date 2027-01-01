@@ -143,7 +143,7 @@ it('publishes the original headline and link through Buffer, preserving approved
   const fetchMock=vi.spyOn(globalThis,'fetch').mockImplementation(async (url,options) => {
     const address=String(url);
     if(address.includes('api.buffer.com')) {
-      const body=JSON.parse(String(options?.body));sent.push(body.variables.input);
+      const body=JSON.parse(String(options?.body));if(body.query.includes('channel(input:')) return new Response(JSON.stringify({data:{channel:{name:'MevricNews',service:'twitter',isDisconnected:false,isLocked:false,isQueuePaused:false}}}),{status:200});if(body.query.includes('post(input:'))return new Response(JSON.stringify({data:{post:{status:'sent'}}}),{status:200});sent.push(body.variables.input);
       return new Response(JSON.stringify({data:{createPost:{post:{id:`post-${sent.length}`}}}}),{status:200});
     }
     if(address.includes('api.deepseek.com')) throw Error('DeepSeek must never be called for exact-title posts');
@@ -153,7 +153,7 @@ it('publishes the original headline and link through Buffer, preserving approved
   try {
     process.env.MEVRIC_DATABASE_PATH=join(dir,'test.db');
     process.env.BUFFER_ACCESS_TOKEN='test';
-    process.env.MEVRIC_BUFFER_CHANNEL_ID='test-channel';
+    process.env.MEVRIC_BUFFER_CHANNEL_ID='6aea10f0e29c69a1714d0a21';
     await publish(false);
     const db=new Database(process.env.MEVRIC_DATABASE_PATH);
     db.prepare('INSERT INTO stories(url,title,publisher,published_at) VALUES(?,?,?,?)').run('https://npr.org/1','US Congress debates the federal budget','NPR',new Date().toISOString());
@@ -174,7 +174,7 @@ it('publishes the original headline and link through Buffer, preserving approved
     expect(sent[1].assets).toEqual([{ image:{url:'https://media.npr.org/image.jpg'} }]);
     expect(sent[1].text).toBe('U.S. Senate votes on a new national security bill\nhttps://npr.org/2\n#News');
     const db3=new Database(process.env.MEVRIC_DATABASE_PATH);
-    expect(db3.prepare("SELECT count(*) AS n FROM stories WHERE status='queued' AND post_kind='news'").get()).toEqual({n:2});
+    expect(db3.prepare("SELECT count(*) AS n FROM stories WHERE status IN ('queued','published') AND post_kind='news'").get()).toEqual({n:2});
     db3.close();
     expect(fetchMock.mock.calls.every(c=>!String(c[0]).includes('deepseek.com'))).toBe(true);
   } finally {
@@ -413,7 +413,7 @@ describe('Mevric rolling 24-hour cap', () => {
     } finally { db.close(); }
   });
 
-  it('keeps definite Buffer X quota rejections eligible rather than losing articles', async () => {
+  it('holds Buffer quota rejection without replaying it', async () => {
     const { mkdtempSync, rmSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
@@ -424,23 +424,25 @@ describe('Mevric rolling 24-hour cap', () => {
     const keys = ['MEVRIC_DATABASE_PATH','BUFFER_ACCESS_TOKEN','MEVRIC_BUFFER_CHANNEL_ID','DEEPSEEK_API_KEY'];
     const original = Object.fromEntries(keys.map(k=>[k,process.env[k]]));
     const warning = vi.spyOn(console,'warn').mockImplementation(()=>{});
-    const fake = vi.spyOn(globalThis,'fetch').mockImplementation(async url => String(url).includes('api.buffer.com')
-      ? new Response(JSON.stringify({data:{createPost:{message:'You have already scheduled the maximum number of posts Buffer allows for X (Twitter) within 24 hours (100). Please consider scheduling this post for a later time.'}}}),{status:200})
+    const fake = vi.spyOn(globalThis,'fetch').mockImplementation(async (url,options) => String(url).includes('api.buffer.com')
+      ? (JSON.parse(String(options?.body)).query.includes('channel(input:') ? new Response(JSON.stringify({data:{channel:{name:'MevricNews',service:'twitter',isDisconnected:false,isLocked:false,isQueuePaused:false}}}),{status:200}) : new Response(JSON.stringify({data:{createPost:{message:'You have already scheduled the maximum number of posts Buffer allows for X (Twitter) within 24 hours (100). Please consider scheduling this post for a later time.'}}}),{status:200}))
       : new Response('<meta property="og:title" content="US Congress votes on a major spending bill">',{status:200,headers:{'content-type':'text/html'}}));
     try {
       process.env.MEVRIC_DATABASE_PATH=join(dir,'test.db');
       process.env.DEEPSEEK_API_KEY='test';
       process.env.BUFFER_ACCESS_TOKEN='test';
-      process.env.MEVRIC_BUFFER_CHANNEL_ID='test-channel';
+      process.env.MEVRIC_BUFFER_CHANNEL_ID='6aea10f0e29c69a1714d0a21';
       await publish(false); // create empty schema
       const db = new Database(process.env.MEVRIC_DATABASE_PATH);
       db.prepare('INSERT INTO stories(url,title,publisher,published_at) VALUES(?,?,?,?)').run('https://npr.org/test','US Congress votes on a major spending bill','NPR',new Date().toISOString());
       db.close();
+      await expect(publish(false)).rejects.toThrow('maximum number of posts');
+      expect(fake).toHaveBeenCalledTimes(3);
       await publish(false);
-      expect(fake).toHaveBeenCalledTimes(2);
-      expect(warning).toHaveBeenCalledWith(expect.stringContaining('quota reached'));
+      expect(fake).toHaveBeenCalledTimes(3);
       const read = new Database(process.env.MEVRIC_DATABASE_PATH);
-      expect(read.prepare('SELECT status,attempted_at,provider_id,post_kind FROM stories').get()).toEqual({status:'new',attempted_at:null,provider_id:null,post_kind:null});
+      expect(read.prepare('SELECT status,attempted_at,provider_id,post_kind FROM stories').get()).toMatchObject({status:'attempted',attempted_at:expect.any(String),provider_id:null,post_kind:'news'});
+      expect(read.prepare("SELECT value FROM mevric_publer_control WHERE key='bufferHold'").get()).toMatchObject({value:expect.any(Number)});
       read.close();
     } finally {
       fake.mockRestore(); warning.mockRestore();
