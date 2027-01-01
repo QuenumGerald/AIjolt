@@ -271,9 +271,9 @@ export function mediaPostPayload(text: string, channelId: string, _dueAt: string
 // Target ~45 ordinary posts a day (one every 30 minutes, at most 48)
 // plus up to five time-sensitive US alerts. Hard stop: 50 total in ANY
 // rolling 24h, comfortably below Buffer's confirmed 100-post X limit.
-export const MEVRIC_24H_POST_LIMIT = sportsMode ? 90 : 50;
-export const MEVRIC_POST_SPACING_MINUTES = sportsMode ? 15 : 30;
-export const MEVRIC_URGENT_SPACING_MINUTES = 2;
+export const MEVRIC_24H_POST_LIMIT = sportsMode ? 5 : 50;
+export const MEVRIC_POST_SPACING_MINUTES = sportsMode ? 240 : 30;
+export const MEVRIC_URGENT_SPACING_MINUTES = sportsMode ? 240 : 2;
 export const MEVRIC_24H_ALERT_LIMIT = 5;
 
 export function alertCount24h(db: Database.Database, now = Date.now()): number {
@@ -312,9 +312,6 @@ export function publishingGate(db: Database.Database, now = Date.now(), urgent =
   }
   return { allowed:true, count, reason:'' };
 }
-
-const isDefiniteBufferXQuotaRejection = (message: string) =>
-  /already scheduled the maximum number of posts Buffer allows for X \(Twitter\) within 24 hours \(100\)/i.test(message);
 
 type StoredStory = Story & { mediaUrl: string | null; mediaKind: string | null };
 /** Choose the most relevant fresh story, then suppress already-covered events. */
@@ -410,7 +407,10 @@ export async function publish(dryRun = true): Promise<void> {
       await reconcilePubler(db,provider);
       if (control(db,'quotaUntil') > Date.now()) return;
     }
-    const row = selectEditorialStory(db,Date.now(),config?.cutoverAt);
+    if (!dryRun && !provider && control(db,'bufferHold') > 0) { console.log('Buffer stopped for manual review'); return; }
+    const bufferCutover = Number(process.env.MEVRIC_BUFFER_CUTOVER_MS || 0);
+    if (!dryRun && !provider && sportsMode && (!Number.isFinite(bufferCutover) || bufferCutover <= 0)) throw new Error('Buffer cutover timestamp required');
+    const row = selectEditorialStory(db,Date.now(),config?.cutoverAt ?? bufferCutover);
     if (!row) { console.log('No fresh eligible news matching editorial policy'); return; }
     const kind = postKind(db, row);
     if (!dryRun) {
@@ -457,9 +457,25 @@ export async function publish(dryRun = true): Promise<void> {
     }
     const token = process.env.BUFFER_ACCESS_TOKEN;
     const channel = process.env.MEVRIC_BUFFER_CHANNEL_ID;
-    if (!token || !channel) throw new Error('BUFFER_ACCESS_TOKEN and MEVRIC_BUFFER_CHANNEL_ID are required');
-    const claimed = db.prepare("UPDATE stories SET status='attempted', attempted_at=?, post_kind=? WHERE url=? AND status='new'")
-      .run(new Date().toISOString(), kind, row.url);
+    if (!token || channel !== '6aea10f0e29c69a1714d0a21') throw new Error('Unexpected Buffer channel or missing token');
+    const pending = db.prepare("SELECT provider_id FROM stories WHERE status='queued' AND attempted_at>=? AND provider_id NOT LIKE 'publer:%' ORDER BY attempted_at DESC LIMIT 1").get(new Date(bufferCutover).toISOString()) as {provider_id:string}|undefined;
+    try {
+      const query = async (q:string, variables:Record<string,string>) => { const r=await fetch('https://api.buffer.com',{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${token}`},body:JSON.stringify({query:q,variables}),signal:AbortSignal.timeout(15000)}); if(!r.ok) throw new Error(`Buffer HTTP ${r.status}`); const b=await r.json() as any; if(b.errors?.length || !b.data) throw new Error('Buffer read verification failed'); return b.data; };
+      if(pending) {
+        const {post}=await query('query($id:PostId!){post(input:{id:$id}){status error{message}}}',{id:pending.provider_id});
+        if(!post || post.error?.message || !['sent','published','queued','scheduled','pending','publishing'].includes(String(post.status).toLowerCase())) throw new Error('Previous Buffer post not confirmed; review required');
+        if(!['sent','published'].includes(String(post.status).toLowerCase())) {console.log('Previous Buffer post pending');return;}
+        db.prepare("UPDATE stories SET status='published' WHERE provider_id=? AND status='queued'").run(pending.provider_id);
+      }
+      const {channel:active}=await query('query($id:ChannelId!){channel(input:{id:$id}){name service isDisconnected isLocked isQueuePaused}}',{id:channel});
+      if(!active || active.name!=='MevricNews' || active.service!=='twitter' || active.isDisconnected || active.isLocked || active.isQueuePaused) throw new Error('Buffer channel unavailable; review required');
+    } catch(error) {setControl(db,'bufferHold',Date.now());throw error;}
+    const claimed = db.transaction(()=>{
+      if(control(db,'bufferHold')>0 || !publishingGate(db,Date.now(),kind==='alert').allowed) return {changes:0};
+      const ambiguous=db.prepare("SELECT 1 FROM stories WHERE status='attempted' AND publer_text IS NULL AND attempted_at>=? LIMIT 1").get(new Date(bufferCutover).toISOString());
+      if(ambiguous){setControl(db,'bufferHold',Date.now());return {changes:0};}
+      return db.prepare("UPDATE stories SET status='attempted', attempted_at=?, post_kind=? WHERE url=? AND status='new'").run(new Date().toISOString(),kind,row.url);
+    })();
     if (!claimed.changes) return;
     try {
       // Buffer explicitly supports shareNow; no artificial five-minute delay.
@@ -470,18 +486,12 @@ export async function publish(dryRun = true): Promise<void> {
       const id = body.data?.createPost?.post?.id;
       if (!id) {
         const message = body.errors?.map(e => e.message).join('; ') || body.data?.createPost?.message || 'Buffer returned no post ID';
-        if (isDefiniteBufferXQuotaRejection(message)) {
-          // Buffer explicitly rejected creation: it cannot have been sent.
-          // Put the article back into the pending queue rather than losing it.
-          db.prepare("UPDATE stories SET status='new', attempted_at=NULL, post_kind=NULL, error='Buffer X 24h quota rejection; awaiting new slot' WHERE url=? AND status='attempted'").run(row.url);
-          console.warn('Buffer X 24h quota reached; article held for a later eligible slot');
-          return;
-        }
         throw new Error(message);
       }
       db.prepare("UPDATE stories SET status='queued',provider_id=? WHERE url=?").run(id, row.url);
       console.log(`Queued ${id}`);
     } catch (error) {
+      setControl(db,'bufferHold',Date.now());
       db.prepare('UPDATE stories SET error=? WHERE url=?').run(String(error), row.url);
       throw error;
     }
